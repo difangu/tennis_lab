@@ -10,6 +10,8 @@ import type {
   OverlayOptions,
 } from '../types';
 import { getSkeletonSegments, LM } from './biomechanics';
+import type { ProCoachId, ProGhostSample, ProSwingPathSample } from './proGhostModels';
+import { renderProGhostBody, renderProSwingPaths } from './proGhostRenderer';
 
 interface RenderOverlayParams {
   ctx: CanvasRenderingContext2D;
@@ -28,6 +30,11 @@ interface RenderOverlayParams {
   agentOverlayLines?: AgentOverlayLine[];
   agentOverlayDots?: AgentOverlayDot[];
   activeCoachFilter?: 'consensus' | Exclude<CoachId, 'mouratoglou'>;
+  proSwingPaths?: ProSwingPathSample[];
+  proGhostFrame?: ProGhostSample | null;
+  proGhostOpacity?: number;
+  emphasizedPathCoach?: ProCoachId | null;
+  activeStrokeProgress?: number;
 }
 
 const SEGMENT_COLORS = {
@@ -120,8 +127,30 @@ export function renderBiomechanicsOverlay({
   agentOverlayLines = [],
   agentOverlayDots = [],
   activeCoachFilter = 'consensus',
+  proSwingPaths = [],
+  proGhostFrame = null,
+  proGhostOpacity = 0.62,
+  emphasizedPathCoach = null,
+  activeStrokeProgress = 0.5,
 }: RenderOverlayParams): void {
   const toPx = (x: number, y: number) => ({ x: x * width, y: y * height });
+
+  // 0A. 4-Agent Camera-Aligned Swing Path Ribbons
+  if (proSwingPaths.length > 0) {
+    renderProSwingPaths(
+      ctx,
+      width,
+      height,
+      proSwingPaths,
+      activeStrokeProgress,
+      emphasizedPathCoach
+    );
+  }
+
+  // 0B. Realistic Depth-Sorted 3D Pro Ghost Body Overlay (Federer / Alcaraz / Nadal / Ferrero)
+  if (proGhostFrame) {
+    renderProGhostBody(ctx, width, height, proGhostFrame, proGhostOpacity);
+  }
 
   // 1. Velocity-colored Motion Trail (dominant wrist & racket tip)
   if (options.showTrail && trailFrames.length > 1) {

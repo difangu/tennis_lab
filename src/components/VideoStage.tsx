@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ChevronLeft,
@@ -18,6 +18,7 @@ import {
   RotateCcw,
   Sparkles,
   Upload,
+  UserCheck,
 } from 'lucide-react';
 import type {
   AgentOverlayDot,
@@ -32,11 +33,20 @@ import type {
   Handedness,
   OverlayOptions,
   StrokePhaseMarker,
+  StrokeType,
   TrackingRefinementTelemetry,
 } from '../types';
 import { angleBetween } from '../engine/biomechanics';
 import { renderBiomechanicsOverlay } from '../engine/canvasRenderer';
 import { DEMO_CLIPS, drawDemoScene } from '../engine/demoClips';
+import {
+  estimateCameraRegistration,
+  PRO_COACH_META,
+  sampleProGhostFrame,
+  sampleProSwingPath,
+  warpVideoTimeToStrokeProgress,
+  type ProCoachId,
+} from '../engine/proGhostModels';
 import type { TrackerStatus } from '../engine/poseTracker';
 
 interface VideoStageProps {
@@ -46,6 +56,7 @@ interface VideoStageProps {
   uploadedUrl: string | null;
   clipName: string;
   onUploadFile: (file: File) => void;
+  strokeType: StrokeType;
   handedness: Handedness;
   frames: FrameKinematics[];
   currentTimeSec: number;
@@ -87,6 +98,8 @@ interface VideoStageProps {
   isCouncilRunning: boolean;
 }
 
+const PRO_COACH_ORDER: ProCoachId[] = ['federer', 'alcaraz', 'nadal', 'ferrero'];
+
 const DOT_GROUPS = [
   { id: 'racket-tip', label: 'Racket Tip', color: '#EA6A3D' },
   { id: 'ball-contact', label: 'Ball Path', color: '#D4F032' },
@@ -110,6 +123,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   uploadedUrl,
   clipName,
   onUploadFile,
+  strokeType,
   handedness,
   frames,
   currentTimeSec,
@@ -161,13 +175,65 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   } | null>(null);
   const [draftAnglePts, setDraftAnglePts] = useState<{ x: number; y: number }[]>([]);
 
+  // Pro Ghost & 4-Agent Swing Path Overlay Controls (defaults to Federer Ghost + All 4 Paths!)
+  const [ghostCoach, setGhostCoach] = useState<ProCoachId | null>('federer');
+  const [swingPathMode, setSwingPathMode] = useState<'all' | 'active' | 'off'>('all');
+  const [azimuthOffsetDeg, setAzimuthOffsetDeg] = useState<number>(0);
+  const [ghostOpacity, setGhostOpacity] = useState<number>(0.62);
+
+  // Sync Pro Ghost smoothly when the user clicks a specific coach in the 5-Coach Debate panel
+  useEffect(() => {
+    if (activeCoachFilter !== 'consensus') {
+      setGhostCoach(activeCoachFilter);
+    }
+  }, [activeCoachFilter]);
+
+  // Reset camera azimuth fine-tuning when switching clips
+  useEffect(() => {
+    setAzimuthOffsetDeg(0);
+  }, [mode, activeDemoId, clipName]);
+
+  // Auto-register camera viewing angle, ground baseline, player scale, and phase timing from clip
+  const cameraReg = useMemo(
+    () => estimateCameraRegistration(frames, phases, durationSec, handedness),
+    [frames, phases, durationSec, handedness]
+  );
+
+  // Precompute smooth 3D-projected swing path curves for all 4 coaches (or active ghost only)
+  const proSwingPaths = useMemo(() => {
+    if (swingPathMode === 'off') return [];
+    const list: ProCoachId[] =
+      swingPathMode === 'all' ? PRO_COACH_ORDER : ghostCoach ? [ghostCoach] : [];
+    return list.map((cid) =>
+      sampleProSwingPath(cid, strokeType, handedness, cameraReg, azimuthOffsetDeg)
+    );
+  }, [swingPathMode, ghostCoach, strokeType, handedness, cameraReg, azimuthOffsetDeg]);
+
+  // Sample realistic 3D-projected Pro Ghost frame synchronized to current video playhead
+  const activeStrokeProgress = useMemo(
+    () => warpVideoTimeToStrokeProgress(currentTimeSec, cameraReg),
+    [currentTimeSec, cameraReg]
+  );
+
+  const proGhostFrame = useMemo(() => {
+    if (!ghostCoach) return null;
+    return sampleProGhostFrame(
+      ghostCoach,
+      strokeType,
+      handedness,
+      currentTimeSec,
+      cameraReg,
+      azimuthOffsetDeg
+    );
+  }, [ghostCoach, strokeType, handedness, currentTimeSec, cameraReg, azimuthOffsetDeg]);
+
   // Reset in-progress drawings when tool changes
   useEffect(() => {
     setDraftLine(null);
     setDraftAnglePts([]);
   }, [activeTool]);
 
-  // Render canvas scene + dot-and-line skeletal overlay
+  // Render canvas scene + 4-agent swing paths + 3D Pro Ghost + player skeleton overlay
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -211,6 +277,11 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       agentOverlayLines,
       agentOverlayDots,
       activeCoachFilter,
+      proSwingPaths,
+      proGhostFrame,
+      proGhostOpacity: ghostOpacity,
+      emphasizedPathCoach: ghostCoach,
+      activeStrokeProgress,
     });
   }, [
     mode,
@@ -227,6 +298,11 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     agentOverlayLines,
     agentOverlayDots,
     activeCoachFilter,
+    proSwingPaths,
+    proGhostFrame,
+    ghostOpacity,
+    ghostCoach,
+    activeStrokeProgress,
   ]);
 
   const getNormCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -600,6 +676,154 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Pro Ghost Animation & 4-Agent Swing Path Studio Bar */}
+      <div className="ghost-studio-bar" aria-label="Pro Ghost animation and 4-agent swing path overlay">
+        <div className="ghost-row">
+          <div className="ghost-controls-left">
+            <span className="tools-label">
+              <UserCheck size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+              Pro Ghost Body
+            </span>
+            <div className="toggle-chips">
+              <button
+                type="button"
+                className={`ghost-coach-pill ${ghostCoach === null ? 'is-active' : ''}`}
+                onClick={() => setGhostCoach(null)}
+              >
+                Off
+              </button>
+              {PRO_COACH_ORDER.map((cid) => {
+                const meta = PRO_COACH_META[cid];
+                const isActive = ghostCoach === cid;
+                return (
+                  <button
+                    key={cid}
+                    id={`btn-ghost-${cid}`}
+                    type="button"
+                    className={`ghost-coach-pill ${isActive ? 'is-active' : ''}`}
+                    style={{ borderColor: isActive ? meta.color : undefined }}
+                    onClick={() => setGhostCoach(isActive ? null : cid)}
+                  >
+                    <span className="coach-dot-pip" style={{ backgroundColor: meta.color }} />
+                    <span>{meta.shortName}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {proGhostFrame && (
+            <span className="ghost-sig-tag" style={{ color: proGhostFrame.color }}>
+              {proGhostFrame.signatureLabel}
+            </span>
+          )}
+        </div>
+
+        <div className="ghost-row">
+          <div className="ghost-controls-left">
+            <span className="tools-label">4-Agent Swing Paths</span>
+            <div className="toggle-chips">
+              <button
+                id="btn-paths-all"
+                type="button"
+                className={`chip-toggle ${swingPathMode === 'all' ? 'is-on' : ''}`}
+                onClick={() => setSwingPathMode('all')}
+              >
+                All 4 Coaches
+              </button>
+              <button
+                id="btn-paths-active"
+                type="button"
+                className={`chip-toggle ${swingPathMode === 'active' ? 'is-on' : ''}`}
+                onClick={() => setSwingPathMode('active')}
+              >
+                Active Ghost Only
+              </button>
+              <button
+                id="btn-paths-off"
+                type="button"
+                className={`chip-toggle ${swingPathMode === 'off' ? 'is-on' : ''}`}
+                onClick={() => setSwingPathMode('off')}
+              >
+                Off
+              </button>
+            </div>
+          </div>
+
+          {proGhostFrame && currentFrame && (
+            <div className="ghost-delta-strip" title="Live player joint angle minus Pro Ghost angle">
+              <span>
+                vs {PRO_COACH_META[proGhostFrame.coachId].shortName}:
+              </span>
+              <span>
+                Elbow{' '}
+                <strong>
+                  {Math.round(currentFrame.angles.domElbow - proGhostFrame.angles.domElbow) >= 0
+                    ? '+'
+                    : ''}
+                  {Math.round(currentFrame.angles.domElbow - proGhostFrame.angles.domElbow)}°
+                </strong>
+              </span>
+              <span>
+                Knee{' '}
+                <strong>
+                  {Math.round(minKneeNow - proGhostFrame.angles.minKnee) >= 0 ? '+' : ''}
+                  {Math.round(minKneeNow - proGhostFrame.angles.minKnee)}°
+                </strong>
+              </span>
+            </div>
+          )}
+        </div>
+
+        {(ghostCoach !== null || swingPathMode !== 'off') && (
+          <div className="ghost-sliders-row">
+            <div className="ghost-sliders-group">
+              <label className="ghost-slider-field">
+                <span>Camera Angle</span>
+                <input
+                  type="range"
+                  min={-90}
+                  max={90}
+                  step={1}
+                  value={azimuthOffsetDeg}
+                  onChange={(e) => setAzimuthOffsetDeg(Number(e.target.value))}
+                  aria-label="Fine-tune ghost camera viewing angle"
+                />
+                <span className="ghost-slider-val">
+                  {Math.round(cameraReg.autoAzimuthDeg + azimuthOffsetDeg)}°
+                </span>
+              </label>
+
+              {azimuthOffsetDeg !== 0 && (
+                <button
+                  type="button"
+                  className="ghost-reset-btn"
+                  onClick={() => setAzimuthOffsetDeg(0)}
+                >
+                  Auto ({Math.round(cameraReg.autoAzimuthDeg)}°)
+                </button>
+              )}
+
+              {ghostCoach !== null && (
+                <label className="ghost-slider-field">
+                  <span>Ghost Opacity</span>
+                  <input
+                    type="range"
+                    min={25}
+                    max={90}
+                    step={1}
+                    value={Math.round(ghostOpacity * 100)}
+                    onChange={(e) => setGhostOpacity(Number(e.target.value) / 100)}
+                    aria-label="Adjust Pro Ghost overlay opacity"
+                  />
+                  <span className="ghost-slider-val">{Math.round(ghostOpacity * 100)}%</span>
+                </label>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Motion Overlay & Manual Coaching Drawing Tools */}

@@ -633,6 +633,7 @@ export const App: React.FC = () => {
           uploadedUrl={uploadedUrl}
           clipName={clipName}
           onUploadFile={handleUploadFile}
+          strokeType={strokeType}
           handedness={handedness}
           frames={activeFrames}
           currentTimeSec={currentTimeSec}
