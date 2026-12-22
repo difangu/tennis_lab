@@ -11,6 +11,7 @@ import type { User } from 'firebase/auth';
 import type {
   BiomechanicsEvaluation,
   CoachId,
+  FrameFormRating,
   FrameKinematics,
   MoveInsight,
   MultiAgentAnalysisResponse,
@@ -30,6 +31,7 @@ interface RatingPanelProps {
   onSelectGhostCoach: (coach: ProCoachId | null) => void;
   activeGhostFrame: ProGhostSample | null;
   currentFrame: FrameKinematics | null;
+  currentFrameRating: FrameFormRating | null;
   currentTimeSec: number;
   isPlaying: boolean;
   selectedMovePhase: 'load' | 'impact' | 'finish' | null;
@@ -98,6 +100,7 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
   onSelectGhostCoach,
   activeGhostFrame,
   currentFrame,
+  currentFrameRating,
   currentTimeSec,
   isPlaying,
   selectedMovePhase,
@@ -209,10 +212,14 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
           <div className="score-meta-compact">
             <span className="score-eyebrow-sm">Mouratoglou Verdict</span>
             <h2 className="score-tier-sm">{score > 0 ? shortTier(score) : 'Ready'}</h2>
-            {multiAgent && (
-              <span className="score-priority-sm">
-                Focus: <strong>{multiAgent.orchestratorVerdict.leadSpecialistName.split(' ').slice(-1)[0]}</strong>
-              </span>
+            {currentFrameRating && (
+              <div className="live-frame-pill" aria-label={`Current frame form score ${currentFrameRating.score.toFixed(1)}`}>
+                <span>{currentFrameRating.phase}</span>
+                <strong style={{ color: scoreColor(currentFrameRating.score) }}>
+                  {currentFrameRating.score.toFixed(1)}
+                </strong>
+                <span>· {currentFrameRating.cue}</span>
+              </div>
             )}
           </div>
         </div>

@@ -26,6 +26,7 @@ import type {
   CustomDot,
   CustomLine,
   DemoClipMeta,
+  FrameFormRating,
   FrameKinematics,
   Handedness,
   OverlayOptions,
@@ -56,6 +57,8 @@ interface VideoStageProps {
   handedness: Handedness;
   onHandednessChange: (h: Handedness) => void;
   frames: FrameKinematics[];
+  frameRatings: FrameFormRating[];
+  currentFrameRating: FrameFormRating | null;
   currentTimeSec: number;
   durationSec: number;
   isPlaying: boolean;
@@ -116,6 +119,12 @@ function shortPhaseLabel(id: string): string {
   return 'Finish';
 }
 
+function frameScoreColor(score: number): string {
+  if (score >= 7.8) return '#D4F032';
+  if (score >= 6.0) return '#38BDF8';
+  return '#EA6A3D';
+}
+
 export const VideoStage: React.FC<VideoStageProps> = ({
   mode,
   activeDemoId,
@@ -127,6 +136,8 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   handedness,
   onHandednessChange,
   frames,
+  frameRatings,
+  currentFrameRating,
   currentTimeSec,
   durationSec,
   isPlaying,
@@ -487,6 +498,30 @@ export const VideoStage: React.FC<VideoStageProps> = ({
           onPointerUp={handlePointerUp}
         />
 
+        {/* Live Per-Frame Dynamic Form Rating HUD (Top-Left) */}
+        {currentFrameRating && (
+          <div
+            id="live-frame-rating-hud"
+            className="frame-rating-hud"
+            style={{ borderColor: `${frameScoreColor(currentFrameRating.score)}66` }}
+            aria-label={`Live frame form rating ${currentFrameRating.score.toFixed(1)} out of 10`}
+          >
+            <div className="frame-rating-ring">
+              <strong
+                className="frame-rating-val"
+                style={{ color: frameScoreColor(currentFrameRating.score) }}
+              >
+                {currentFrameRating.score.toFixed(1)}
+              </strong>
+              <span className="frame-rating-denom">/10</span>
+            </div>
+            <div className="frame-rating-meta">
+              <span className="frame-rating-phase">{currentFrameRating.phase}</span>
+              <span className="frame-rating-cue">{currentFrameRating.cue}</span>
+            </div>
+          </div>
+        )}
+
         {/* Minimal Floating Timecode (and Re-Scan only for uploaded clips) */}
         <div className="viewport-hud-minimal">
           {mode === 'upload' && (
@@ -532,7 +567,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         )}
       </div>
 
-      {/* Compact Single-Row Transport + Phase Markers + Collapsible Tools Button */}
+      {/* Compact Single-Row Transport + Form Rating Curve + Phase Markers */}
       <div className="transport-bar compact-transport">
         <div className="timeline-wrap">
           <div className="phase-markers-row">
@@ -557,6 +592,78 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               );
             })}
           </div>
+
+          {/* Interactive Per-Frame Form Rating Sparkline Curve */}
+          {frameRatings.length > 1 && durationSec > 0 && (
+            <div
+              className="form-sparkline-wrap"
+              title="Click anywhere on the form curve to jump to that frame"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                onTimeChange(ratio * durationSec);
+              }}
+            >
+              {(() => {
+                const pts = frameRatings.map((fr) => {
+                  const x = Math.max(0, Math.min(1000, (fr.timeSec / durationSec) * 1000));
+                  const y = 30 - ((Math.max(1, Math.min(10, fr.score)) - 1) / 9) * 24;
+                  return { x, y, score: fr.score };
+                });
+                const lineD = pts
+                  .map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+                  .join(' ');
+                const areaD = `${lineD} L${pts[pts.length - 1].x.toFixed(1)},34 L${pts[0].x.toFixed(1)},34 Z`;
+                const playX = Math.max(0, Math.min(1000, (currentTimeSec / durationSec) * 1000));
+                const playScore = currentFrameRating?.score ?? 7.0;
+                const playY = 30 - ((Math.max(1, Math.min(10, playScore)) - 1) / 9) * 24;
+                const activeCol = frameScoreColor(playScore);
+
+                return (
+                  <svg
+                    viewBox="0 0 1000 34"
+                    preserveAspectRatio="none"
+                    className="form-sparkline-svg"
+                    aria-label="Frame-by-frame form rating curve"
+                  >
+                    <defs>
+                      <linearGradient id="formCurveGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#D4F032" />
+                        <stop offset="48%" stopColor="#38BDF8" />
+                        <stop offset="100%" stopColor="#EA6A3D" />
+                      </linearGradient>
+                      <linearGradient id="formAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#D4F032" stopOpacity="0.22" />
+                        <stop offset="60%" stopColor="#38BDF8" stopOpacity="0.1" />
+                        <stop offset="100%" stopColor="#EA6A3D" stopOpacity="0.03" />
+                      </linearGradient>
+                    </defs>
+                    <path d={areaD} fill="url(#formAreaGrad)" />
+                    <path
+                      d={lineD}
+                      fill="none"
+                      stroke="url(#formCurveGrad)"
+                      strokeWidth="2.4"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <line
+                      x1={playX}
+                      y1="0"
+                      x2={playX}
+                      y2="34"
+                      stroke={activeCol}
+                      strokeWidth="1.5"
+                      strokeOpacity="0.65"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <circle cx={playX} cy={playY} r="3.5" fill={activeCol} stroke="#0B1017" strokeWidth="1.2" />
+                  </svg>
+                );
+              })()}
+              <span className="sparkline-score-tag">Form 0–10</span>
+            </div>
+          )}
+
           <input
             id="video-scrubber"
             type="range"

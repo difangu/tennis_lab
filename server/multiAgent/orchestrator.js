@@ -1,4 +1,10 @@
-import { clamp, extractClipBiomechanics, scoreStatus, tierFromScore } from './kinematics.js';
+import {
+  clamp,
+  computePerFrameFormRatings,
+  extractClipBiomechanics,
+  scoreStatus,
+  tierFromScore,
+} from './kinematics.js';
 import { buildCoachOverlayProposals, refineTrackedDotsAndLines } from './dotLineRefiner.js';
 import { runRound1SpecialistAssessments, runRound2CrossExamination } from './coaches.js';
 
@@ -333,12 +339,20 @@ export function runMultiAgentCoachingCouncil({
     },
   ];
 
+  const frameRatings = computePerFrameFormRatings(
+    refinedFrames,
+    bio,
+    safeStroke,
+    finalRating
+  );
+
   return {
     ok: true,
     clipName,
     strokeType: safeStroke,
     handedness: safeHand,
     refinedFrames,
+    frameRatings,
     trackingRefinement,
     consensusOverlays: {
       lines: prioritizedLines,

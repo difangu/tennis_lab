@@ -220,6 +220,13 @@ export interface OrchestratorVerdict {
   councilRatings: CouncilRatingsMap;
 }
 
+export interface FrameFormRating {
+  timeSec: number;
+  score: number;
+  phase: string;
+  cue: string;
+}
+
 export interface MoveInsight {
   phaseId: 'load' | 'impact' | 'finish';
   label: string;
@@ -237,6 +244,7 @@ export interface MultiAgentAnalysisResponse {
   strokeType: StrokeType;
   handedness: Handedness;
   refinedFrames: FrameKinematics[];
+  frameRatings?: FrameFormRating[];
   trackingRefinement: TrackingRefinementTelemetry;
   consensusOverlays: {
     lines: AgentOverlayLine[];

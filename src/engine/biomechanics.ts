@@ -811,3 +811,108 @@ export function evaluateClipBiomechanics(
     confidence: Number(Math.min(0.99, Math.max(0.5, avgVis)).toFixed(2)),
   };
 }
+
+/**
+ * Client-side per-frame dynamic form rating fallback (used immediately on live uploaded frames
+ * before backend multi-agent arbitration finishes, and for instant live single-frame playback).
+ */
+export function computeClientFrameRatings(
+  frames: FrameKinematics[],
+  phases: StrokePhaseMarker[],
+  strokeType: StrokeType
+): { timeSec: number; score: number; phase: string; cue: string }[] {
+  if (frames.length === 0) return [];
+
+  const duration = Math.max(0.2, frames[frames.length - 1].timeSec - frames[0].timeSec);
+  const loadT = phases.find((p) => p.id === 'load')?.timeSec ?? frames[0].timeSec + duration * 0.28;
+  const impactT =
+    phases.find((p) => p.id === 'impact')?.timeSec ?? frames[0].timeSec + duration * 0.56;
+  const finishT =
+    phases.find((p) => p.id === 'finish')?.timeSec ?? frames[0].timeSec + duration * 0.8;
+  const impactHalfWin = Math.max(0.11, Math.min(0.22, duration * 0.08));
+
+  const meanHeadX = frames.reduce((s, f) => s + f.headPos.x, 0) / frames.length;
+  const meanHeadY = frames.reduce((s, f) => s + f.headPos.y, 0) / frames.length;
+
+  const raw = frames.map((f) => {
+    const t = f.timeSec;
+    const minKnee = Math.min(f.angles.leftKnee, f.angles.rightKnee);
+    const elbow = f.angles.domElbow;
+    const coil = f.angles.hipShoulderSep;
+    const tilt = f.angles.shoulderTilt;
+    const lean = f.angles.trunkLean;
+    const stance = f.angles.stanceRatio;
+    const speed = f.wristSpeed;
+
+    const headDrift = Math.hypot(f.headPos.x - meanHeadX, f.headPos.y - meanHeadY) * 100;
+    const headScore = rangeScore(Math.max(35, Math.min(99, 100 - headDrift * 4)), 76, 99, 34, 12);
+    const baseScore = rangeScore(stance, 1.28, 2.15, 0.55, 0.75);
+    const spineScore = rangeScore(lean, 2, 20, 10, 24);
+
+    let phase = 'Ready';
+    let score = 7.0;
+    let cue = `Base ${stance.toFixed(1)}x`;
+
+    if (t < loadT * 0.55) {
+      phase = 'Ready';
+      score =
+        rangeScore(minKnee, 128, 158, 35, 25) * 0.35 +
+        baseScore * 0.3 +
+        spineScore * 0.2 +
+        headScore * 0.15;
+      cue = `Knee ${Math.round(minKnee)}°`;
+    } else if (t <= loadT + (impactT - loadT) * 0.42) {
+      phase = 'Load';
+      const kneeS = rangeScore(
+        minKnee,
+        strokeType === 'serve' ? 108 : 114,
+        strokeType === 'serve' ? 136 : 142,
+        32,
+        34
+      );
+      const coilS =
+        strokeType === 'serve'
+          ? rangeScore(tilt, 20, 42, 18, 22)
+          : rangeScore(coil, 22, 52, 20, 22);
+      score = kneeS * 0.42 + coilS * 0.32 + baseScore * 0.14 + spineScore * 0.12;
+      cue = minKnee > 148 ? `Stiff ${Math.round(minKnee)}°` : `Knee ${Math.round(minKnee)}°`;
+    } else if (t < impactT - impactHalfWin) {
+      phase = 'Drop';
+      const speedS =
+        strokeType === 'volley'
+          ? rangeScore(speed, 1.4, 5.2, 1.4, 4.5)
+          : rangeScore(speed, 2.4, 11.5, 2.2, 8);
+      score = speedS * 0.38 + rangeScore(minKnee, 118, 154, 34, 28) * 0.32 + headScore * 0.3;
+      cue = `Whip ${speed.toFixed(1)} u/s`;
+    } else if (t <= impactT + impactHalfWin) {
+      phase = 'Impact';
+      const idealEMin = strokeType === 'serve' ? 148 : strokeType === 'backhand' ? 130 : 124;
+      const idealEMax = strokeType === 'serve' ? 176 : strokeType === 'backhand' ? 172 : 165;
+      const elbowS = rangeScore(elbow, idealEMin, idealEMax, 38, 22);
+      const speedS =
+        strokeType === 'volley'
+          ? rangeScore(speed, 1.8, 5.2, 1.5, 4.5)
+          : rangeScore(speed, 4.2, 14.0, 3.6, 8);
+      score = elbowS * 0.38 + speedS * 0.34 + headScore * 0.16 + spineScore * 0.12;
+      cue = elbow < idealEMin - 10 ? `Elbow ${Math.round(elbow)}°` : `Whip ${speed.toFixed(1)} u/s`;
+    } else {
+      phase = t <= finishT + 0.25 ? 'Finish' : 'Recover';
+      score = spineScore * 0.38 + baseScore * 0.34 + headScore * 0.28;
+      cue = `Base ${stance.toFixed(1)}x`;
+    }
+
+    return { timeSec: Number(t.toFixed(3)), rawScore: Math.max(1, Math.min(9.9, score)), phase, cue };
+  });
+
+  return raw.map((entry, idx) => {
+    const prev = raw[Math.max(0, idx - 1)].rawScore;
+    const next = raw[Math.min(raw.length - 1, idx + 1)].rawScore;
+    const smooth = prev * 0.22 + entry.rawScore * 0.56 + next * 0.22;
+    return {
+      timeSec: entry.timeSec,
+      score: Number(Math.max(1, Math.min(9.9, smooth)).toFixed(1)),
+      phase: entry.phase,
+      cue: entry.cue,
+    };
+  });
+}

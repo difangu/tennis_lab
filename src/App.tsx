@@ -9,13 +9,18 @@ import type {
   CustomDot,
   CustomLine,
   DemoClipMeta,
+  FrameFormRating,
   FrameKinematics,
   Handedness,
   MultiAgentAnalysisResponse,
   OverlayOptions,
   StrokeType,
 } from './types';
-import { computeFrameKinematics, evaluateClipBiomechanics } from './engine/biomechanics';
+import {
+  computeClientFrameRatings,
+  computeFrameKinematics,
+  evaluateClipBiomechanics,
+} from './engine/biomechanics';
 import { DEMO_CLIPS, generateDemoTimeline } from './engine/demoClips';
 import { poseTracker, type TrackerStatus } from './engine/poseTracker';
 import type { ProCoachId, ProGhostSample } from './engine/proGhostModels';
@@ -249,6 +254,61 @@ export const App: React.FC = () => {
     }
     return best;
   }, [mode, activeFrames, liveUploadFrame, currentTimeSec]);
+
+  // Per-frame dynamic movement/form ratings across the entire clip
+  const frameRatings = useMemo<FrameFormRating[]>(() => {
+    if (
+      multiAgent?.frameRatings &&
+      multiAgent.frameRatings.length > 0 &&
+      multiAgent.clipName === clipName &&
+      multiAgent.strokeType === strokeType &&
+      multiAgent.handedness === handedness
+    ) {
+      return multiAgent.frameRatings;
+    }
+    if (activeFrames.length > 0) {
+      return computeClientFrameRatings(activeFrames, evaluation.phases, strokeType);
+    }
+    if (liveUploadFrame) {
+      return computeClientFrameRatings([liveUploadFrame], evaluation.phases, strokeType);
+    }
+    return [];
+  }, [
+    multiAgent,
+    activeFrames,
+    liveUploadFrame,
+    evaluation.phases,
+    clipName,
+    strokeType,
+    handedness,
+  ]);
+
+  // Smoothly interpolated dynamic rating for the exact current playhead timestamp
+  const currentFrameRating = useMemo<FrameFormRating | null>(() => {
+    if (frameRatings.length === 0) return null;
+    if (frameRatings.length === 1 || currentTimeSec <= frameRatings[0].timeSec) {
+      return frameRatings[0];
+    }
+    const last = frameRatings[frameRatings.length - 1];
+    if (currentTimeSec >= last.timeSec) return last;
+
+    let lo = 0;
+    while (lo < frameRatings.length - 2 && frameRatings[lo + 1].timeSec < currentTimeSec) {
+      lo++;
+    }
+    const a = frameRatings[lo];
+    const b = frameRatings[lo + 1];
+    const span = Math.max(0.001, b.timeSec - a.timeSec);
+    const alpha = Math.max(0, Math.min(1, (currentTimeSec - a.timeSec) / span));
+    const interpScore = Number((a.score + (b.score - a.score) * alpha).toFixed(1));
+    const ref = alpha < 0.5 ? a : b;
+    return {
+      timeSec: currentTimeSec,
+      score: interpScore,
+      phase: ref.phase,
+      cue: ref.cue,
+    };
+  }, [frameRatings, currentTimeSec]);
 
   useEffect(() => {
     if (mode !== 'demo' || !isPlaying) return;
@@ -619,6 +679,8 @@ export const App: React.FC = () => {
           handedness={handedness}
           onHandednessChange={setHandedness}
           frames={activeFrames}
+          frameRatings={frameRatings}
+          currentFrameRating={currentFrameRating}
           currentTimeSec={currentTimeSec}
           durationSec={durationSec}
           isPlaying={isPlaying}
@@ -668,6 +730,7 @@ export const App: React.FC = () => {
           onSelectGhostCoach={setGhostCoach}
           activeGhostFrame={activeGhostFrame}
           currentFrame={currentFrame}
+          currentFrameRating={currentFrameRating}
           currentTimeSec={currentTimeSec}
           isPlaying={isPlaying}
           selectedMovePhase={selectedMovePhase}
