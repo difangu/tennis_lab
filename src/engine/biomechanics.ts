@@ -1,0 +1,813 @@
+import type {
+  BiomechanicsEvaluation,
+  FrameKinematics,
+  Handedness,
+  JointAngles,
+  KeyMetricsSummary,
+  LandmarkPoint,
+  PillarScore,
+  StrokePhaseMarker,
+  StrokeType,
+} from '../types';
+
+// Standard MediaPipe 33-point Pose landmark indices
+export const LM = {
+  NOSE: 0,
+  LEFT_EYE: 2,
+  RIGHT_EYE: 5,
+  LEFT_EAR: 7,
+  RIGHT_EAR: 8,
+  LEFT_SHOULDER: 11,
+  RIGHT_SHOULDER: 12,
+  LEFT_ELBOW: 13,
+  RIGHT_ELBOW: 14,
+  LEFT_WRIST: 15,
+  RIGHT_WRIST: 16,
+  LEFT_PINKY: 17,
+  RIGHT_PINKY: 18,
+  LEFT_INDEX: 19,
+  RIGHT_INDEX: 20,
+  LEFT_HIP: 23,
+  RIGHT_HIP: 24,
+  LEFT_KNEE: 25,
+  RIGHT_KNEE: 26,
+  LEFT_ANKLE: 27,
+  RIGHT_ANKLE: 28,
+  LEFT_HEEL: 29,
+  RIGHT_HEEL: 30,
+  LEFT_FOOT: 31,
+  RIGHT_FOOT: 32,
+} as const;
+
+export interface SkeletonSegment {
+  from: number;
+  to: number;
+  group: 'torso' | 'domArm' | 'nonDomArm' | 'legs' | 'head';
+}
+
+export function getSkeletonSegments(handedness: Handedness): SkeletonSegment[] {
+  const isRight = handedness === 'right';
+  const domS = isRight ? LM.RIGHT_SHOULDER : LM.LEFT_SHOULDER;
+  const domE = isRight ? LM.RIGHT_ELBOW : LM.LEFT_ELBOW;
+  const domW = isRight ? LM.RIGHT_WRIST : LM.LEFT_WRIST;
+  const domI = isRight ? LM.RIGHT_INDEX : LM.LEFT_INDEX;
+
+  const nonS = isRight ? LM.LEFT_SHOULDER : LM.RIGHT_SHOULDER;
+  const nonE = isRight ? LM.LEFT_ELBOW : LM.RIGHT_ELBOW;
+  const nonW = isRight ? LM.LEFT_WRIST : LM.RIGHT_WRIST;
+  const nonI = isRight ? LM.LEFT_INDEX : LM.RIGHT_INDEX;
+
+  return [
+    // Torso & Kinetic Core
+    { from: LM.LEFT_SHOULDER, to: LM.RIGHT_SHOULDER, group: 'torso' },
+    { from: LM.LEFT_HIP, to: LM.RIGHT_HIP, group: 'torso' },
+    { from: LM.LEFT_SHOULDER, to: LM.LEFT_HIP, group: 'torso' },
+    { from: LM.RIGHT_SHOULDER, to: LM.RIGHT_HIP, group: 'torso' },
+    // Head alignment
+    { from: LM.NOSE, to: LM.LEFT_EAR, group: 'head' },
+    { from: LM.NOSE, to: LM.RIGHT_EAR, group: 'head' },
+    // Dominant hitting arm
+    { from: domS, to: domE, group: 'domArm' },
+    { from: domE, to: domW, group: 'domArm' },
+    { from: domW, to: domI, group: 'domArm' },
+    // Non-dominant balance arm
+    { from: nonS, to: nonE, group: 'nonDomArm' },
+    { from: nonE, to: nonW, group: 'nonDomArm' },
+    { from: nonW, to: nonI, group: 'nonDomArm' },
+    // Lower body kinetic base
+    { from: LM.LEFT_HIP, to: LM.LEFT_KNEE, group: 'legs' },
+    { from: LM.LEFT_KNEE, to: LM.LEFT_ANKLE, group: 'legs' },
+    { from: LM.LEFT_ANKLE, to: LM.LEFT_HEEL, group: 'legs' },
+    { from: LM.LEFT_ANKLE, to: LM.LEFT_FOOT, group: 'legs' },
+    { from: LM.RIGHT_HIP, to: LM.RIGHT_KNEE, group: 'legs' },
+    { from: LM.RIGHT_KNEE, to: LM.RIGHT_ANKLE, group: 'legs' },
+    { from: LM.RIGHT_ANKLE, to: LM.RIGHT_HEEL, group: 'legs' },
+    { from: LM.RIGHT_ANKLE, to: LM.RIGHT_FOOT, group: 'legs' },
+  ];
+}
+
+export function angleBetween(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  c: { x: number; y: number }
+): number {
+  const abx = a.x - b.x;
+  const aby = a.y - b.y;
+  const cbx = c.x - b.x;
+  const cby = c.y - b.y;
+  const magAB = Math.hypot(abx, aby);
+  const magCB = Math.hypot(cbx, cby);
+  if (magAB < 1e-5 || magCB < 1e-5) return 180;
+  const cos = Math.max(-1, Math.min(1, (abx * cbx + aby * cby) / (magAB * magCB)));
+  return (Math.acos(cos) * 180) / Math.PI;
+}
+
+function lineSlopeDeg(a: { x: number; y: number }, b: { x: number; y: number }): number {
+  const dx = Math.abs(b.x - a.x);
+  const dy = Math.abs(b.y - a.y);
+  if (dx < 1e-5 && dy < 1e-5) return 0;
+  return (Math.atan2(dy, Math.max(dx, 1e-4)) * 180) / Math.PI;
+}
+
+export function computeFrameKinematics(
+  landmarks: LandmarkPoint[],
+  prevFrame: FrameKinematics | null,
+  handedness: Handedness,
+  timeSec: number,
+  extra?: { racketTip?: { x: number; y: number }; ballPos?: { x: number; y: number; visible: boolean } }
+): FrameKinematics {
+  const p = (idx: number): LandmarkPoint =>
+    landmarks[idx] ?? { x: 0.5, y: 0.5, z: 0, visibility: 0 };
+
+  const isRight = handedness === 'right';
+  const domS = p(isRight ? LM.RIGHT_SHOULDER : LM.LEFT_SHOULDER);
+  const domE = p(isRight ? LM.RIGHT_ELBOW : LM.LEFT_ELBOW);
+  const domW = p(isRight ? LM.RIGHT_WRIST : LM.LEFT_WRIST);
+  const domH = p(isRight ? LM.RIGHT_HIP : LM.LEFT_HIP);
+
+  const nonS = p(isRight ? LM.LEFT_SHOULDER : LM.RIGHT_SHOULDER);
+  const nonE = p(isRight ? LM.LEFT_ELBOW : LM.RIGHT_ELBOW);
+  const nonW = p(isRight ? LM.LEFT_WRIST : LM.RIGHT_WRIST);
+
+  const lShoulder = p(LM.LEFT_SHOULDER);
+  const rShoulder = p(LM.RIGHT_SHOULDER);
+  const lHip = p(LM.LEFT_HIP);
+  const rHip = p(LM.RIGHT_HIP);
+  const lKnee = p(LM.LEFT_KNEE);
+  const rKnee = p(LM.RIGHT_KNEE);
+  const lAnkle = p(LM.LEFT_ANKLE);
+  const rAnkle = p(LM.RIGHT_ANKLE);
+  const nose = p(LM.NOSE);
+
+  const leftKnee = angleBetween(lHip, lKnee, lAnkle);
+  const rightKnee = angleBetween(rHip, rKnee, rAnkle);
+  const domElbow = angleBetween(domS, domE, domW);
+  const nonDomElbow = angleBetween(nonS, nonE, nonW);
+  const domShoulder = angleBetween(domH, domS, domE);
+
+  const shoulderTilt = lineSlopeDeg(lShoulder, rShoulder);
+  const hipTilt = lineSlopeDeg(lHip, rHip);
+
+  // Estimate X-factor hip-shoulder coil from projected horizontal width & Z-depth yaw
+  const shoulderYaw = Math.atan2(
+    (rShoulder.z ?? 0) - (lShoulder.z ?? 0),
+    Math.max(Math.abs(rShoulder.x - lShoulder.x), 0.03)
+  );
+  const hipYaw = Math.atan2(
+    (rHip.z ?? 0) - (lHip.z ?? 0),
+    Math.max(Math.abs(rHip.x - lHip.x), 0.03)
+  );
+  const zYawDiff = (Math.abs(shoulderYaw - hipYaw) * 180) / Math.PI;
+  const shoulderSpan = Math.hypot(rShoulder.x - lShoulder.x, rShoulder.y - lShoulder.y);
+  const hipSpan = Math.max(0.03, Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y));
+  const widthProjectionSep = Math.abs(shoulderSpan / hipSpan - 1) * 34;
+  const hipShoulderSep = Math.min(62, Math.max(zYawDiff * 0.75, widthProjectionSep) + Math.abs(shoulderTilt - hipTilt) * 0.45);
+
+  const shoulderMid = {
+    x: (lShoulder.x + rShoulder.x) / 2,
+    y: (lShoulder.y + rShoulder.y) / 2,
+  };
+  const hipCenter = {
+    x: (lHip.x + rHip.x) / 2,
+    y: (lHip.y + rHip.y) / 2,
+  };
+  const trunkDx = shoulderMid.x - hipCenter.x;
+  const trunkDy = Math.max(0.01, hipCenter.y - shoulderMid.y);
+  const trunkLean = (Math.atan2(Math.abs(trunkDx), trunkDy) * 180) / Math.PI;
+
+  const ankleSpan = Math.abs(rAnkle.x - lAnkle.x);
+  const refShoulder = Math.max(0.08, Math.abs(rShoulder.x - lShoulder.x), hipSpan * 1.1);
+  const stanceRatio = Math.min(3.2, ankleSpan / refShoulder);
+
+  let wristSpeed = 0;
+  let wristVerticalVel = 0;
+  if (prevFrame && timeSec > prevFrame.timeSec) {
+    const dt = Math.max(0.016, timeSec - prevFrame.timeSec);
+    const torsoScale = Math.max(0.12, Math.hypot(shoulderMid.x - hipCenter.x, shoulderMid.y - hipCenter.y));
+    const dx = (domW.x - prevFrame.domWrist.x) / torsoScale;
+    const dy = (domW.y - prevFrame.domWrist.y) / torsoScale;
+    wristSpeed = Math.min(18, Math.hypot(dx, dy) / dt);
+    wristVerticalVel = -dy / dt; // positive = low-to-high upward whip
+  }
+
+  const angles: JointAngles = {
+    leftKnee,
+    rightKnee,
+    domElbow,
+    nonDomElbow,
+    domShoulder,
+    shoulderTilt,
+    hipTilt,
+    hipShoulderSep,
+    trunkLean,
+    stanceRatio,
+  };
+
+  // Estimate racket tip along forearm extension if not supplied by demo clip
+  let racketTip = extra?.racketTip;
+  if (!racketTip) {
+    const fx = domW.x - domE.x;
+    const fy = domW.y - domE.y;
+    const fLen = Math.hypot(fx, fy);
+    if (fLen > 0.015) {
+      racketTip = {
+        x: domW.x + (fx / fLen) * Math.min(0.17, fLen * 1.45),
+        y: domW.y + (fy / fLen) * Math.min(0.17, fLen * 1.45),
+      };
+    }
+  }
+
+  return {
+    timeSec,
+    landmarks,
+    angles,
+    wristSpeed,
+    wristVerticalVel,
+    domWrist: { x: domW.x, y: domW.y },
+    hipCenter,
+    headPos: { x: nose.x, y: nose.y },
+    racketTip,
+    ballPos: extra?.ballPos,
+  };
+}
+
+/** Smooth trapezoidal-bell scorer returning 0..10 */
+function rangeScore(
+  value: number,
+  idealMin: number,
+  idealMax: number,
+  falloffLow: number,
+  falloffHigh: number
+): number {
+  if (value >= idealMin && value <= idealMax) {
+    const center = (idealMin + idealMax) / 2;
+    const half = Math.max(1e-4, (idealMax - idealMin) / 2);
+    const closeness = 1 - Math.abs(value - center) / half;
+    return Number((8.8 + closeness * 1.1).toFixed(1));
+  }
+  if (value < idealMin) {
+    const diff = idealMin - value;
+    const ratio = Math.max(0, 1 - diff / Math.max(1e-4, falloffLow));
+    return Number(Math.max(2.0, 2.0 + ratio * 6.8).toFixed(1));
+  }
+  const diff = value - idealMax;
+  const ratio = Math.max(0, 1 - diff / Math.max(1e-4, falloffHigh));
+  return Number(Math.max(2.0, 2.0 + ratio * 6.8).toFixed(1));
+}
+
+function scoreStatus(score: number): 'optimal' | 'developing' | 'needs_work' {
+  if (score >= 7.8) return 'optimal';
+  if (score >= 6.0) return 'developing';
+  return 'needs_work';
+}
+
+function tierFromScore(score: number): string {
+  if (score >= 9.0) return 'Tour-Caliber Kinetic Chain';
+  if (score >= 8.0) return 'High-Performance Competitive';
+  if (score >= 7.0) return 'Strong Collegiate / Club Standard';
+  if (score >= 5.6) return 'Intermediate — Kinetic Energy Leaks';
+  return 'Developing — Foundational Mechanics';
+}
+
+export function evaluateClipBiomechanics(
+  frames: FrameKinematics[],
+  strokeType: StrokeType,
+  handedness: Handedness
+): BiomechanicsEvaluation {
+  if (frames.length === 0) {
+    return {
+      overallRating: 0,
+      ratingTier: 'Awaiting Video Analysis',
+      summary: 'Upload a tennis video clip or select a reference clip to track joints and calculate a biomechanical rating.',
+      pillarScores: [],
+      keyMetrics: {
+        minKneeAngle: 0,
+        contactElbowAngle: 0,
+        maxShoulderTilt: 0,
+        hipShoulderSep: 0,
+        peakWristSpeed: 0,
+        headStability: 0,
+        stanceRatio: 0,
+        framesAnalyzed: 0,
+      },
+      strengths: [],
+      corrections: [],
+      drills: [],
+      phases: [],
+      confidence: 0,
+    };
+  }
+
+  // Smooth wrist speed across neighbors to find real impact frame
+  const smoothedSpeeds = frames.map((f, idx) => {
+    const prev = frames[Math.max(0, idx - 1)].wristSpeed;
+    const next = frames[Math.min(frames.length - 1, idx + 1)].wristSpeed;
+    return prev * 0.25 + f.wristSpeed * 0.5 + next * 0.25;
+  });
+
+  // Peak acceleration / contact window (avoid very first 10% and very last 10% if possible)
+  const startIdx = Math.floor(frames.length * 0.12);
+  const endIdx = Math.max(startIdx + 1, Math.floor(frames.length * 0.9));
+  let impactIdx = startIdx;
+  let peakWristSpeed = 0;
+  for (let i = startIdx; i < endIdx; i++) {
+    if (smoothedSpeeds[i] > peakWristSpeed) {
+      peakWristSpeed = smoothedSpeeds[i];
+      impactIdx = i;
+    }
+  }
+  if (peakWristSpeed < 0.05) {
+    impactIdx = Math.floor(frames.length * 0.55);
+  }
+
+  // Loading / Unit Turn / Trophy phase: deepest knee bend prior to impact
+  let loadIdx = Math.max(0, Math.floor(impactIdx * 0.4));
+  let minKneeAngle = 180;
+  for (let i = 0; i <= Math.max(1, impactIdx); i++) {
+    const k = Math.min(frames[i].angles.leftKnee, frames[i].angles.rightKnee);
+    if (k < minKneeAngle) {
+      minKneeAngle = k;
+      loadIdx = i;
+    }
+  }
+
+  const finishIdx = Math.min(frames.length - 1, Math.max(impactIdx + 1, Math.floor(impactIdx + (frames.length - impactIdx) * 0.65)));
+
+  const impactFrame = frames[impactIdx];
+  const loadFrame = frames[loadIdx];
+
+  // Aggregate kinematics across relevant stroke windows
+  const contactWindow = frames.slice(Math.max(0, impactIdx - 2), Math.min(frames.length, impactIdx + 3));
+  const avgContactElbow =
+    contactWindow.reduce((sum, f) => sum + f.angles.domElbow, 0) / contactWindow.length;
+  const maxShoulderTilt = Math.max(...frames.map((f) => f.angles.shoulderTilt));
+  const maxHipShoulderSep = Math.max(...frames.map((f) => f.angles.hipShoulderSep));
+  const avgStanceRatio =
+    frames.reduce((sum, f) => sum + f.angles.stanceRatio, 0) / frames.length;
+  const avgTrunkLean =
+    contactWindow.reduce((sum, f) => sum + f.angles.trunkLean, 0) / contactWindow.length;
+  const upwardWhipVel = Math.max(...contactWindow.map((f) => f.wristVerticalVel));
+
+  // Knee vertical extension from load into impact (leg drive rise)
+  const loadHipY = loadFrame.hipCenter.y;
+  const impactHipY = impactFrame.hipCenter.y;
+  const legDriveLift = Math.max(0, (loadHipY - impactHipY) * 100);
+
+  // Head stability around contact window (lower std dev = steadier eyes on ball)
+  const headWindow = frames.slice(Math.max(0, loadIdx), Math.min(frames.length, impactIdx + 4));
+  const meanHeadX = headWindow.reduce((s, f) => s + f.headPos.x, 0) / Math.max(1, headWindow.length);
+  const meanHeadY = headWindow.reduce((s, f) => s + f.headPos.y, 0) / Math.max(1, headWindow.length);
+  const headJitter =
+    Math.sqrt(
+      headWindow.reduce(
+        (s, f) => s + (f.headPos.x - meanHeadX) ** 2 + (f.headPos.y - meanHeadY) ** 2,
+        0
+      ) / Math.max(1, headWindow.length)
+    ) * 100;
+  // Convert jitter to stability percentage (0..100)
+  const headStability = Math.max(35, Math.min(99, 100 - headJitter * 4.2));
+
+  // Serve contact vertical reach (wrist height above shoulder)
+  const isRight = handedness === 'right';
+  const domSIdx = isRight ? LM.RIGHT_SHOULDER : LM.LEFT_SHOULDER;
+  const domWIdx = isRight ? LM.RIGHT_WRIST : LM.LEFT_WRIST;
+  const maxReachAboveShoulder = Math.max(
+    ...frames.map((f) => {
+      const s = f.landmarks[domSIdx];
+      const w = f.landmarks[domWIdx];
+      return s && w ? (s.y - w.y) * 100 : 0;
+    })
+  );
+
+  // Build 6 stroke-specific biomechanical pillars
+  let pillarScores: PillarScore[] = [];
+  const strengths: string[] = [];
+  const corrections: string[] = [];
+  const drills: string[] = [];
+
+  if (strokeType === 'serve') {
+    const trophyKnee = rangeScore(minKneeAngle, 108, 134, 34, 38);
+    const trophyElbow = rangeScore(loadFrame.angles.domElbow, 76, 108, 35, 48);
+    const shoulderTiltScore = rangeScore(maxShoulderTilt, 22, 42, 18, 22);
+    const whipScore = rangeScore(peakWristSpeed, 5.2, 14.5, 4.2, 8);
+    const reachScore = rangeScore(
+      Math.max(avgContactElbow, maxReachAboveShoulder * 6.5),
+      148,
+      176,
+      45,
+      15
+    );
+    const postureScore = rangeScore(headStability, 78, 99, 34, 10);
+
+    pillarScores = [
+      {
+        key: 'kneeDrive',
+        label: 'Trophy Knee Load & Leg Drive',
+        score: trophyKnee,
+        measured: `${Math.round(minKneeAngle)}° load (+${legDriveLift.toFixed(1)}% lift)`,
+        benchmark: '108°–134° bend',
+        status: scoreStatus(trophyKnee),
+        detail:
+          minKneeAngle > 142
+            ? 'Shallow knee bend reduces ground-reaction force into the trophy launch.'
+            : 'Effective eccentric knee load storing elastic energy for upward drive.',
+      },
+      {
+        key: 'shoulderTilt',
+        label: 'Shoulder-Over-Shoulder Tilt',
+        score: shoulderTiltScore,
+        measured: `${Math.round(maxShoulderTilt)}° peak tilt`,
+        benchmark: '22°–42° trophy tilt',
+        status: scoreStatus(shoulderTiltScore),
+        detail:
+          maxShoulderTilt < 20
+            ? 'Shoulders stay too level during trophy pose, limiting cartwheel acceleration.'
+            : 'Strong upward toss-arm elevation creating proper shoulder axis inclination.',
+      },
+      {
+        key: 'trophyElbow',
+        label: 'Trophy Elbow & Racket Drop',
+        score: trophyElbow,
+        measured: `${Math.round(loadFrame.angles.domElbow)}° trophy elbow`,
+        benchmark: '76°–108° slot',
+        status: scoreStatus(trophyElbow),
+        detail:
+          loadFrame.angles.domElbow > 118
+            ? 'Hitting arm stays overly straight during preparation, curbing internal rotation whip.'
+            : 'Compact trophy elbow position setting up a smooth vertical racket drop.',
+      },
+      {
+        key: 'whipVelocity',
+        label: 'Kinetic Whip & Acceleration',
+        score: whipScore,
+        measured: `${peakWristSpeed.toFixed(1)} u/s peak`,
+        benchmark: '5.2+ u/s strike',
+        status: scoreStatus(whipScore),
+        detail:
+          peakWristSpeed < 4.5
+            ? 'Swing speed plateaus before contact; sequence hip thrust before shoulder snap.'
+            : 'Explosive forearm pronation and wrist velocity peaking cleanly into the contact zone.',
+      },
+      {
+        key: 'contactReach',
+        label: 'Contact Extension & Reach',
+        score: reachScore,
+        measured: `${Math.round(avgContactElbow)}° contact arm`,
+        benchmark: '150°–175° reach',
+        status: scoreStatus(reachScore),
+        detail:
+          avgContactElbow < 142
+            ? 'Contact occurs with a bent elbow, sacrificing net clearance and serve angle.'
+            : 'High contact point with near-full arm extension for steep downward trajectory.',
+      },
+      {
+        key: 'postureBalance',
+        label: 'Head Discipline & Landing Balance',
+        score: postureScore,
+        measured: `${Math.round(headStability)}% head lock`,
+        benchmark: '78%+ stability',
+        status: scoreStatus(postureScore),
+        detail:
+          headStability < 72
+            ? 'Head drops early before contact, pulling the chest down into the net.'
+            : 'Head remains elevated through impact, maintaining consistent contact height.',
+      },
+    ];
+
+    if (trophyKnee < 7.2) {
+      corrections.push(
+        `Minimum knee flexion measured ${Math.round(minKneeAngle)}° (pro target 108°–134°) — load deeper into the hips before launching up.`
+      );
+      drills.push('Trophy Pause & Explosive Jump Serve: hold a 1-second knee-bent trophy stance before driving up to toss height.');
+    } else {
+      strengths.push(`Strong lower-body leg load at ${Math.round(minKneeAngle)}° generating vertical drive into the ball.`);
+    }
+    if (shoulderTiltScore < 7.2) {
+      corrections.push(
+        `Shoulder axis tilt peaked at ${Math.round(maxShoulderTilt)}° — keep the tossing arm extended longer to angle the shoulders.`
+      );
+      drills.push('High Toss-Arm Hold Drill: keep your non-dominant hand pointing at the ball until the hitting elbow reaches shoulder height.');
+    } else {
+      strengths.push(`Clean ${Math.round(maxShoulderTilt)}° shoulder-over-shoulder tilt enabling upward cartwheel torque.`);
+    }
+    if (reachScore < 7.2) {
+      corrections.push(
+        `Dominant elbow measured ${Math.round(avgContactElbow)}° at contact — extend higher into a slightly further-forward toss.`
+      );
+      drills.push('Sock-Ball High-Contact Drill: swing a weighted sock over a tall target to feel full upward pronation and extension.');
+    } else {
+      strengths.push(`High contact extension (${Math.round(avgContactElbow)}°) maximizing net clearance and serve angle.`);
+    }
+    if (drills.length < 2) {
+      drills.push('Pronation Target Serves: hit 20 half-speed serves focusing exclusively on edge-to-flat forearm pronation at apex.');
+    }
+  } else if (strokeType === 'volley') {
+    const splitKnee = rangeScore(minKneeAngle, 120, 148, 30, 28);
+    const compactElbow = rangeScore(avgContactElbow, 118, 152, 32, 28);
+    const quietSwing = rangeScore(peakWristSpeed, 1.8, 5.2, 1.5, 4.5);
+    const trunkBalance = rangeScore(avgTrunkLean, 6, 22, 10, 22);
+    const headLock = rangeScore(headStability, 82, 99, 28, 10);
+    const baseWidth = rangeScore(avgStanceRatio, 1.25, 2.0, 0.55, 0.75);
+
+    pillarScores = [
+      {
+        key: 'kneeFlex',
+        label: 'Split-Step Readiness & Knee Flex',
+        score: splitKnee,
+        measured: `${Math.round(minKneeAngle)}° athletic flex`,
+        benchmark: '120°–148° crouch',
+        status: scoreStatus(splitKnee),
+        detail:
+          minKneeAngle > 152
+            ? 'Upright knees reduce first-step explosiveness and force bending at the waist on low volleys.'
+            : 'Low athletic center of gravity enabling crisp forward movement through the ball.',
+      },
+      {
+        key: 'armStructure',
+        label: 'Compact Elbow & Contact Plane',
+        score: compactElbow,
+        measured: `${Math.round(avgContactElbow)}° contact elbow`,
+        benchmark: '118°–152° firm',
+        status: scoreStatus(compactElbow),
+        detail:
+          avgContactElbow < 110
+            ? 'Elbow pulls behind the ribs; keep hands out in front of your peripheral vision.'
+            : 'Solid lever out in front of the lead shoulder for crisp pace absorption.',
+      },
+      {
+        key: 'punchControl',
+        label: 'Compact Punch Discipline',
+        score: quietSwing,
+        measured: `${peakWristSpeed.toFixed(1)} u/s punch`,
+        benchmark: '1.8–5.2 u/s compact',
+        status: scoreStatus(quietSwing),
+        detail:
+          peakWristSpeed > 6.5
+            ? 'Overswinging on the volley; shorten the takeback and punch through with body mass.'
+            : 'Controlled, compact punch maximizing timing reliability on fast incoming balls.',
+      },
+      {
+        key: 'trunkTransfer',
+        label: 'Forward Weight Transfer',
+        score: trunkBalance,
+        measured: `${Math.round(avgTrunkLean)}° forward lean`,
+        benchmark: '6°–22° athletic tilt',
+        status: scoreStatus(trunkBalance),
+        detail:
+          avgTrunkLean > 26
+            ? 'Excessive forward waist collapse off-balances recovery for the second volley.'
+            : 'Balanced forward posture transferring momentum smoothly toward the target.',
+      },
+      {
+        key: 'headLock',
+        label: 'Head & Eye Level Lock',
+        score: headLock,
+        measured: `${Math.round(headStability)}% head lock`,
+        benchmark: '82%+ stability',
+        status: scoreStatus(headLock),
+        detail:
+          headStability < 76
+            ? 'Head shifts during contact; lock your chin over the contact point through the punch.'
+            : 'Quiet head posture tracking the ball cleanly into the string bed.',
+      },
+      {
+        key: 'stanceBase',
+        label: 'Stance Base & Recovery Width',
+        score: baseWidth,
+        measured: `${avgStanceRatio.toFixed(2)}x shoulder width`,
+        benchmark: '1.25–2.0x base',
+        status: scoreStatus(baseWidth),
+        detail:
+          avgStanceRatio < 1.1
+            ? 'Narrow feet destabilize lateral reach on wide passing shots.'
+            : 'Wide, balanced athletic base ready for rapid directional recovery.',
+      },
+    ];
+
+    if (splitKnee < 7.2) {
+      corrections.push(`Knee bend averaged ${Math.round(minKneeAngle)}° — lower your hips with an active split-step before contact.`);
+      drills.push('Rapid-Fire Service-Line Volley Ladder: execute a crisp split-step before every feed while staying eye-level with the net tape.');
+    } else {
+      strengths.push(`Active lower-body volley posture (${Math.round(minKneeAngle)}° knee load) keeping weight ready to move forward.`);
+    }
+    if (quietSwing < 7.2) {
+      corrections.push('Backswing/punch velocity is oversized for a net volley — block with a compact front-of-body punch.');
+      drills.push('Back-to-Fence Volley Drill: stand 2 feet ahead of the back fence so the racket head cannot drift behind the shoulder plane.');
+    } else {
+      strengths.push('Disciplined compact punch arc keeping the racket head in front of the torso.');
+    }
+    if (drills.length < 2) {
+      drills.push('2-Ball Touch & Deep Volley Sequence: alternate a deep punching volley with a soft drop volley to refine wrist stability.');
+    }
+  } else {
+    // Forehand & Backhand groundstroke biomechanical model
+    const kneeLoadScore = rangeScore(minKneeAngle, 114, 140, 32, 32);
+    const coilScore = rangeScore(maxHipShoulderSep, 24, 52, 20, 22);
+    const idealElbowMin = strokeType === 'forehand' ? 124 : 132;
+    const idealElbowMax = strokeType === 'forehand' ? 164 : 172;
+    const elbowScore = rangeScore(avgContactElbow, idealElbowMin, idealElbowMax, 38, 22);
+    const whipBonus = upwardWhipVel > 0.8 ? 0.5 : 0;
+    const swingSpeedScore = Math.min(
+      9.9,
+      Number((rangeScore(peakWristSpeed, 4.4, 13.5, 3.6, 8) + whipBonus).toFixed(1))
+    );
+    const headPostureScore = Number(
+      (
+        rangeScore(headStability, 78, 99, 32, 10) * 0.65 +
+        rangeScore(avgTrunkLean, 4, 21, 10, 24) * 0.35
+      ).toFixed(1)
+    );
+    const stanceScore = rangeScore(avgStanceRatio, 1.32, 2.15, 0.55, 0.75);
+
+    pillarScores = [
+      {
+        key: 'kneeLoad',
+        label: 'Lower-Body Load & Leg Drive',
+        score: kneeLoadScore,
+        measured: `${Math.round(minKneeAngle)}° load (+${legDriveLift.toFixed(1)}% rise)`,
+        benchmark: '114°–140° bend',
+        status: scoreStatus(kneeLoadScore),
+        detail:
+          minKneeAngle > 146
+            ? 'Legs remain too straight during loading, forcing the arm to manufacture pace alone.'
+            : 'Deep athletic leg coil storing elastic power and driving upward into the strike zone.',
+      },
+      {
+        key: 'kineticCoil',
+        label: 'Kinetic Chain & X-Factor Coil',
+        score: coilScore,
+        measured: `${Math.round(maxHipShoulderSep)}° separation`,
+        benchmark: '24°–52° coil',
+        status: scoreStatus(coilScore),
+        detail:
+          maxHipShoulderSep < 22
+            ? 'Hips and shoulders rotate together as one block, leaking core rotational torque.'
+            : 'Distinct hip-to-shoulder unit turn coiling torso energy cleanly before uncoiling.',
+      },
+      {
+        key: 'armLeverage',
+        label: 'Hitting Arm & Contact Leverage',
+        score: elbowScore,
+        measured: `${Math.round(avgContactElbow)}° at contact`,
+        benchmark: `${idealElbowMin}°–${idealElbowMax}° leverage`,
+        status: scoreStatus(elbowScore),
+        detail:
+          avgContactElbow < idealElbowMin - 8
+            ? 'Elbow collapses close to the ribs at impact, jamming spacing and shortening lever radius.'
+            : 'Clean spacing and optimal arm extension through the hitting zone for heavy ball weight.',
+      },
+      {
+        key: 'swingPath',
+        label: 'Swing Velocity & Low-to-High Arc',
+        score: swingSpeedScore,
+        measured: `${peakWristSpeed.toFixed(1)} u/s peak`,
+        benchmark: '4.4+ u/s whip',
+        status: scoreStatus(swingSpeedScore),
+        detail:
+          peakWristSpeed < 3.9
+            ? 'Racket-hand acceleration lags through impact; relax the grip to unlock wrist lag.'
+            : 'Fluid low-to-high acceleration arc generating heavy topspin and clean racket-head whip.',
+      },
+      {
+        key: 'headPosture',
+        label: 'Head Stillness & Spine Axis',
+        score: headPostureScore,
+        measured: `${Math.round(headStability)}% head lock · ${Math.round(avgTrunkLean)}° lean`,
+        benchmark: '78%+ lock · <21° lean',
+        status: scoreStatus(headPostureScore),
+        detail:
+          headStability < 73 || avgTrunkLean > 24
+            ? 'Upper torso tilts or head pulls up prematurely, hurting clean sweet-spot contact.'
+            : 'Balanced spinal axis with quiet head tracking right through the contact window.',
+      },
+      {
+        key: 'baseBalance',
+        label: 'Stance Base & Recovery Width',
+        score: stanceScore,
+        measured: `${avgStanceRatio.toFixed(2)}x shoulder width`,
+        benchmark: '1.32–2.15x base',
+        status: scoreStatus(stanceScore),
+        detail:
+          avgStanceRatio < 1.2
+            ? 'Narrow foot base reduces rotational anchor stability during high-speed uncoiling.'
+            : 'Wide, grounded athletic stance supporting powerful rotational deceleration.',
+      },
+    ];
+
+    if (kneeLoadScore >= 7.5) {
+      strengths.push(`Athletic lower-body load (${Math.round(minKneeAngle)}° knee bend) fueling upward ground force into impact.`);
+    } else {
+      corrections.push(
+        `Stiff knee posture (${Math.round(minKneeAngle)}° min bend vs. 114°–140° pro benchmark) limits upward topspin drive.`
+      );
+      drills.push('Drop-Feed Squat-to-Lift Drill: bend below 130° on the unit turn and feel both glutes push upward through impact.');
+    }
+
+    if (coilScore >= 7.5) {
+      strengths.push(`Effective ${Math.round(maxHipShoulderSep)}° hip-shoulder X-factor coil transferring rotational torque from core to racket.`);
+    } else {
+      corrections.push(
+        `Low hip-shoulder separation (${Math.round(maxHipShoulderSep)}°) signals an arm-led swing without full torso unit turn.`
+      );
+      drills.push('Medicine-Ball Hip-Lead Throws: rotate hips open first while keeping shoulders coiled, then release explosively.');
+    }
+
+    if (elbowScore >= 7.5) {
+      strengths.push(`Optimal ${Math.round(avgContactElbow)}° hitting-arm leverage creating clean spacing outside the hip at contact.`);
+    } else {
+      corrections.push(
+        `Dominant elbow measured ${Math.round(avgContactElbow)}° at contact (target ${idealElbowMin}°–${idealElbowMax}°) — jammed spacing reduces power and control.`
+      );
+      drills.push('Extended Non-Dominant Hand Spacing Drill: track the incoming ball with your free hand parallel to the baseline to protect contact spacing.');
+    }
+
+    if (headPostureScore < 7.2) {
+      corrections.push(
+        `Head stability dipped to ${Math.round(headStability)}% through impact — keep eyes fixed on the contact spot for a split-second after strike.`
+      );
+      drills.push('Quiet-Eye Contact Freeze: keep your chin locked at the contact zone until the ball crosses the net tape.');
+    } else if (strengths.length < 3) {
+      strengths.push(`Composed spinal axis (${Math.round(avgTrunkLean)}° lean) and ${Math.round(headStability)}% head stillness through impact.`);
+    }
+
+    if (swingSpeedScore >= 7.8 && strengths.length < 3) {
+      strengths.push(`Crisp low-to-high acceleration arc peaking at ${peakWristSpeed.toFixed(1)} u/s right at contact.`);
+    } else if (swingSpeedScore < 7.0) {
+      corrections.push('Loose-wrist acceleration is muted through contact — drop the racket head below ball height before accelerating upward.');
+      drills.push('Windshield-Wiper Shadow Swings: grip at 4/10 tension and accelerate from waist-low racket drop up over the opposite shoulder.');
+    }
+
+    if (drills.length < 2) {
+      drills.push('3-Cone Depth & Recovery Rhythm: strike a heavy cross-court groundstroke and split-step back across the center hash.');
+    }
+  }
+
+  // Weighted average for overall 10-point rating
+  const weights = [0.19, 0.21, 0.19, 0.18, 0.13, 0.10];
+  const rawOverall = pillarScores.reduce(
+    (sum, p, idx) => sum + p.score * (weights[idx] ?? 0.15),
+    0
+  );
+  const overallRating = Number(Math.max(1.0, Math.min(9.9, rawOverall)).toFixed(1));
+  const ratingTier = tierFromScore(overallRating);
+
+  // Guarantee at least one strength & one actionable next-level cue
+  if (strengths.length === 0 && pillarScores.length > 0) {
+    const best = [...pillarScores].sort((a, b) => b.score - a.score)[0];
+    strengths.push(`Strongest pillar: ${best.label} (${best.score.toFixed(1)}/10, measured ${best.measured}).`);
+  }
+  if (corrections.length === 0 && pillarScores.length > 0) {
+    const lowest = [...pillarScores].sort((a, b) => a.score - b.score)[0];
+    corrections.push(`Primary refinement edge: ${lowest.label} (${lowest.measured}) — push closer to ${lowest.benchmark} under match pressure.`);
+  }
+
+  const phases: StrokePhaseMarker[] =
+    strokeType === 'serve'
+      ? [
+          { id: 'load', label: 'Trophy Load', timeSec: loadFrame.timeSec, color: '#38BDF8' },
+          { id: 'impact', label: 'Contact Apex', timeSec: impactFrame.timeSec, color: '#D4F032' },
+          { id: 'finish', label: 'Landing', timeSec: frames[finishIdx].timeSec, color: '#EA6A3D' },
+        ]
+      : [
+          { id: 'load', label: 'Unit Turn / Load', timeSec: loadFrame.timeSec, color: '#38BDF8' },
+          { id: 'impact', label: 'Impact Zone', timeSec: impactFrame.timeSec, color: '#D4F032' },
+          { id: 'finish', label: 'Follow-Through', timeSec: frames[finishIdx].timeSec, color: '#EA6A3D' },
+        ];
+
+  const keyMetrics: KeyMetricsSummary = {
+    minKneeAngle: Number(minKneeAngle.toFixed(1)),
+    contactElbowAngle: Number(avgContactElbow.toFixed(1)),
+    maxShoulderTilt: Number(maxShoulderTilt.toFixed(1)),
+    hipShoulderSep: Number(maxHipShoulderSep.toFixed(1)),
+    peakWristSpeed: Number(peakWristSpeed.toFixed(2)),
+    headStability: Number(headStability.toFixed(1)),
+    stanceRatio: Number(avgStanceRatio.toFixed(2)),
+    framesAnalyzed: frames.length,
+  };
+
+  const avgVis =
+    frames.reduce((acc, f) => {
+      const visVals = f.landmarks.map((l) => l.visibility ?? 0.9);
+      return acc + visVals.reduce((a, b) => a + b, 0) / Math.max(1, visVals.length);
+    }, 0) / frames.length;
+
+  const summary =
+    overallRating >= 8.0
+      ? `Clean kinetic sequencing across ${frames.length} tracked frames with strong lower-body load and reliable contact leverage.`
+      : overallRating >= 6.5
+        ? `Solid foundational timing across ${frames.length} frames, with measurable power gains available in torso coil and leg drive.`
+        : `Tracked ${frames.length} frames showing early arm-led mechanics; prioritizing knee load and spacing will unlock major consistency.`;
+
+  return {
+    overallRating,
+    ratingTier,
+    summary,
+    pillarScores,
+    keyMetrics,
+    strengths: strengths.slice(0, 4),
+    corrections: corrections.slice(0, 4),
+    drills: drills.slice(0, 4),
+    phases,
+    confidence: Number(Math.min(0.99, Math.max(0.5, avgVis)).toFixed(2)),
+  };
+}

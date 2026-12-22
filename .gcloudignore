@@ -1,0 +1,16 @@
+.git/
+.env*
+.next/cache/
+node_modules/.cache/
+.cache/
+.turbo/
+coverage/
+*.map
+*.d.ts
+*.tsbuildinfo
+.android/
+.gradle/
+.bash_logout
+.bashrc
+.profile
+public/models/

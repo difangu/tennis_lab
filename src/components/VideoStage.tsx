@@ -1,0 +1,738 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  ChevronLeft,
+  ChevronRight,
+  CircleDot,
+  Compass,
+  Crosshair,
+  Eraser,
+  Eye,
+  Film,
+  Minus,
+  MousePointer2,
+  Pause,
+  Play,
+  RefreshCw,
+  Repeat,
+  RotateCcw,
+  Sparkles,
+  Upload,
+} from 'lucide-react';
+import type {
+  AnnotationTool,
+  CustomAngle,
+  CustomDot,
+  CustomLine,
+  DemoClipMeta,
+  FrameKinematics,
+  Handedness,
+  OverlayOptions,
+  StrokePhaseMarker,
+} from '../types';
+import { angleBetween } from '../engine/biomechanics';
+import { renderBiomechanicsOverlay } from '../engine/canvasRenderer';
+import { DEMO_CLIPS, drawDemoScene } from '../engine/demoClips';
+import type { TrackerStatus } from '../engine/poseTracker';
+
+interface VideoStageProps {
+  mode: 'demo' | 'upload';
+  activeDemoId: DemoClipMeta['id'];
+  onSelectDemo: (id: DemoClipMeta['id']) => void;
+  uploadedUrl: string | null;
+  clipName: string;
+  onUploadFile: (file: File) => void;
+  handedness: Handedness;
+  frames: FrameKinematics[];
+  currentTimeSec: number;
+  durationSec: number;
+  isPlaying: boolean;
+  playbackRate: number;
+  loop: boolean;
+  onTimeChange: (t: number) => void;
+  onTogglePlay: () => void;
+  onStepFrame: (delta: number) => void;
+  onPlaybackRateChange: (rate: number) => void;
+  onToggleLoop: () => void;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  onVideoLoadedMetadata: () => void;
+  onRescanVideo: () => void;
+  isScanning: boolean;
+  scanProgress: number;
+  trackerStatus: TrackerStatus;
+  overlayOptions: OverlayOptions;
+  onToggleOverlay: (key: keyof OverlayOptions) => void;
+  activeTool: AnnotationTool;
+  onSelectTool: (tool: AnnotationTool) => void;
+  dotTrackGroup: string;
+  onDotTrackGroupChange: (group: string) => void;
+  customDots: CustomDot[];
+  customLines: CustomLine[];
+  customAngles: CustomAngle[];
+  onAddDot: (dot: CustomDot) => void;
+  onAddLine: (line: CustomLine) => void;
+  onAddAngle: (angle: CustomAngle) => void;
+  onUndoAnnotation: () => void;
+  onClearAnnotations: () => void;
+  phases: StrokePhaseMarker[];
+  currentFrame: FrameKinematics | null;
+}
+
+const DOT_GROUPS = [
+  { id: 'racket-tip', label: 'Racket Tip', color: '#EA6A3D' },
+  { id: 'ball-contact', label: 'Ball Path', color: '#D4F032' },
+  { id: 'foot-pivot', label: 'Foot Pivot', color: '#38BDF8' },
+];
+
+const SPEEDS = [0.15, 0.25, 0.5, 1.0];
+
+function formatTime(sec: number): string {
+  const safe = Math.max(0, sec);
+  const mins = Math.floor(safe / 60);
+  const secs = Math.floor(safe % 60);
+  const hundredths = Math.floor((safe % 1) * 100);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
+}
+
+export const VideoStage: React.FC<VideoStageProps> = ({
+  mode,
+  activeDemoId,
+  onSelectDemo,
+  uploadedUrl,
+  clipName,
+  onUploadFile,
+  handedness,
+  frames,
+  currentTimeSec,
+  durationSec,
+  isPlaying,
+  playbackRate,
+  loop,
+  onTimeChange,
+  onTogglePlay,
+  onStepFrame,
+  onPlaybackRateChange,
+  onToggleLoop,
+  videoRef,
+  onVideoLoadedMetadata,
+  onRescanVideo,
+  isScanning,
+  scanProgress,
+  trackerStatus,
+  overlayOptions,
+  onToggleOverlay,
+  activeTool,
+  onSelectTool,
+  dotTrackGroup,
+  onDotTrackGroupChange,
+  customDots,
+  customLines,
+  customAngles,
+  onAddDot,
+  onAddLine,
+  onAddAngle,
+  onUndoAnnotation,
+  onClearAnnotations,
+  phases,
+  currentFrame,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [draftLine, setDraftLine] = useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  } | null>(null);
+  const [draftAnglePts, setDraftAnglePts] = useState<{ x: number; y: number }[]>([]);
+
+  // Reset in-progress drawings when tool changes
+  useEffect(() => {
+    setDraftLine(null);
+    setDraftAnglePts([]);
+  }, [activeTool]);
+
+  // Render canvas scene + dot-and-line skeletal overlay
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const width = canvas.width;
+    const height = canvas.height;
+    ctx.clearRect(0, 0, width, height);
+
+    // Draw procedural court & player silhouette when in demo clip mode
+    if (mode === 'demo' && currentFrame) {
+      drawDemoScene(ctx, width, height, currentFrame, handedness);
+    }
+
+    // Extract recent trail frames ending at currentTimeSec
+    const trailFrames: FrameKinematics[] = [];
+    if (frames.length > 0) {
+      for (let i = 0; i < frames.length; i++) {
+        const f = frames[i];
+        if (f.timeSec <= currentTimeSec + 0.02 && f.timeSec >= currentTimeSec - 0.85) {
+          trailFrames.push(f);
+        }
+      }
+    }
+
+    renderBiomechanicsOverlay({
+      ctx,
+      width,
+      height,
+      frame: currentFrame,
+      trailFrames,
+      handedness,
+      options: overlayOptions,
+      customDots,
+      customLines,
+      customAngles,
+      currentTimeSec,
+      draftLine,
+      draftAnglePts,
+    });
+  }, [
+    mode,
+    currentFrame,
+    frames,
+    handedness,
+    overlayOptions,
+    customDots,
+    customLines,
+    customAngles,
+    currentTimeSec,
+    draftLine,
+    draftAnglePts,
+  ]);
+
+  const getNormCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+    };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (activeTool === 'select') return;
+    const pt = getNormCoords(e);
+
+    if (activeTool === 'dot') {
+      const groupMeta = DOT_GROUPS.find((g) => g.id === dotTrackGroup) ?? DOT_GROUPS[0];
+      const countInGroup = customDots.filter((d) => d.trackGroup === dotTrackGroup).length + 1;
+      onAddDot({
+        id: `dot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timeSec: currentTimeSec,
+        x: pt.x,
+        y: pt.y,
+        label: `${groupMeta.label} #${countInGroup}`,
+        color: groupMeta.color,
+        trackGroup: dotTrackGroup,
+      });
+    } else if (activeTool === 'line') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setDraftLine({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
+    } else if (activeTool === 'angle') {
+      const next = [...draftAnglePts, pt];
+      if (next.length === 3) {
+        const deg = angleBetween(next[0], next[1], next[2]);
+        onAddAngle({
+          id: `ang-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timeSec: currentTimeSec,
+          a: next[0],
+          b: next[1],
+          c: next[2],
+          degrees: deg,
+          color: '#F59E0B',
+        });
+        setDraftAnglePts([]);
+      } else {
+        setDraftAnglePts(next);
+      }
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (activeTool === 'line' && draftLine) {
+      const pt = getNormCoords(e);
+      setDraftLine({ ...draftLine, x2: pt.x, y2: pt.y });
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (activeTool === 'line' && draftLine) {
+      const dist = Math.hypot(draftLine.x2 - draftLine.x1, draftLine.y2 - draftLine.y1);
+      if (dist > 0.015) {
+        onAddLine({
+          id: `line-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timeSec: currentTimeSec,
+          ...draftLine,
+          label: 'Alignment Line',
+          color: '#EA6A3D',
+        });
+      }
+      setDraftLine(null);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      onUploadFile(file);
+    }
+    e.target.value = '';
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file && file.type.startsWith('video/')) {
+      onUploadFile(file);
+    }
+  };
+
+  const totalAnnotations = customDots.length + customLines.length + customAngles.length;
+  const activeDotGroup = DOT_GROUPS.find((g) => g.id === dotTrackGroup) ?? DOT_GROUPS[0];
+  const minKneeNow = currentFrame
+    ? Math.min(currentFrame.angles.leftKnee, currentFrame.angles.rightKnee)
+    : 0;
+
+  return (
+    <section className="stage-column" aria-label="Video Motion Tracking Stage">
+      {/* Clip source selector + quick upload */}
+      <div className="clip-strip">
+        <div className="clip-strip-tabs" role="tablist" aria-label="Video source clips">
+          {DEMO_CLIPS.map((demo) => {
+            const active = mode === 'demo' && activeDemoId === demo.id;
+            return (
+              <button
+                key={demo.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`clip-pill ${active ? 'is-active' : ''}`}
+                onClick={() => onSelectDemo(demo.id)}
+              >
+                <Film size={14} />
+                <span className="clip-pill-title">{demo.title}</span>
+                <span className="clip-pill-tag">{demo.levelTag}</span>
+              </button>
+            );
+          })}
+          {mode === 'upload' && (
+            <div className="clip-pill is-active is-uploaded">
+              <Sparkles size={14} />
+              <span className="clip-pill-title">{clipName}</span>
+              <span className="clip-pill-tag">Uploaded Clip</span>
+            </div>
+          )}
+        </div>
+
+        <input
+          ref={fileInputRef}
+          id="video-upload-input"
+          type="file"
+          accept="video/mp4,video/quicktime,video/webm,video/*"
+          className="sr-only"
+          onChange={handleFileChange}
+        />
+        <button
+          id="upload-clip-button"
+          type="button"
+          className="btn-upload"
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Upload size={15} />
+          <span>Upload Video Clip</span>
+        </button>
+      </div>
+
+      {/* Main Viewport: Video + Synchronized Motion Tracking Canvas */}
+      <div
+        className={`viewport-frame ${isDraggingFile ? 'is-drag-over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDraggingFile(true);
+        }}
+        onDragLeave={() => setIsDraggingFile(false)}
+        onDrop={handleDrop}
+      >
+        {mode === 'upload' && uploadedUrl && (
+          <video
+            ref={videoRef}
+            src={uploadedUrl}
+            playsInline
+            muted
+            preload="auto"
+            className="stage-video"
+            onLoadedMetadata={onVideoLoadedMetadata}
+          />
+        )}
+
+        <canvas
+          ref={canvasRef}
+          width={960}
+          height={540}
+          className={`stage-canvas tool-${activeTool}`}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+        />
+
+        {/* Top-left subtle telemetry status badge */}
+        <div className="viewport-hud-top">
+          <div className="hud-status-chip">
+            <span
+              className={`status-led ${
+                mode === 'demo' || trackerStatus === 'ready'
+                  ? 'led-active'
+                  : trackerStatus === 'loading'
+                    ? 'led-busy'
+                    : 'led-manual'
+              }`}
+            />
+            <span>
+              {mode === 'demo'
+                ? '33-Point Skeleton Active'
+                : trackerStatus === 'ready'
+                  ? 'Auto Pose Tracking Active'
+                  : trackerStatus === 'loading'
+                    ? 'Initializing Pose Tracker…'
+                    : 'Manual Dot & Line Tracking'}
+            </span>
+          </div>
+
+          <div className="hud-right-chips">
+            {mode === 'upload' && (
+              <button
+                type="button"
+                className="hud-action-btn"
+                onClick={onRescanVideo}
+                disabled={isScanning}
+              >
+                <RefreshCw size={13} className={isScanning ? 'spin' : ''} />
+                <span>{isScanning ? `Scanning ${scanProgress}%` : 'Re-Analyze Clip'}</span>
+              </button>
+            )}
+            <div className="hud-timecode">{formatTime(currentTimeSec)}</div>
+          </div>
+        </div>
+
+        {/* Interactive tool hint bar when placing manual markers */}
+        {activeTool !== 'select' && (
+          <div className="viewport-tool-hint">
+            {activeTool === 'dot' && (
+              <span>
+                Click anywhere on the player or racket to drop a{' '}
+                <strong style={{ color: activeDotGroup.color }}>{activeDotGroup.label}</strong> dot
+                (linked across frames).
+              </span>
+            )}
+            {activeTool === 'line' && (
+              <span>Click and drag to draw a reference alignment line with tilt angle.</span>
+            )}
+            {activeTool === 'angle' && (
+              <span>
+                Click 3 points (Point A → Vertex → Point B) to measure a custom joint angle (
+                {draftAnglePts.length}/3 placed).
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Full-clip scan progress overlay */}
+        {isScanning && (
+          <div className="scan-overlay" role="status" aria-live="polite">
+            <div className="scan-card">
+              <Activity size={22} className="scan-icon" />
+              <h3>Tracking Skeletal Kinematics</h3>
+              <p>Extracting joint dots, swing velocity path, and contact leverage across frames…</p>
+              <div className="scan-progress-track">
+                <div className="scan-progress-fill" style={{ width: `${scanProgress}%` }} />
+              </div>
+              <span className="scan-pct">{scanProgress}%</span>
+            </div>
+          </div>
+        )}
+
+        {/* Drag-and-drop overlay */}
+        {isDraggingFile && (
+          <div className="drop-overlay">
+            <Upload size={32} />
+            <p>Drop tennis video clip (.mp4, .mov, .webm) to track motion</p>
+          </div>
+        )}
+      </div>
+
+      {/* Transport Controls & Phase Scrubber */}
+      <div className="transport-bar">
+        <div className="timeline-wrap">
+          <div className="phase-markers-row">
+            {phases.map((phase) => {
+              const pct = durationSec > 0 ? Math.min(98, Math.max(2, (phase.timeSec / durationSec) * 100)) : 0;
+              return (
+                <button
+                  key={phase.id}
+                  type="button"
+                  className="phase-jump-chip"
+                  style={{ left: `${pct}%`, borderColor: phase.color }}
+                  onClick={() => onTimeChange(phase.timeSec)}
+                  title={`Jump to ${phase.label} (${formatTime(phase.timeSec)})`}
+                >
+                  <span className="phase-dot" style={{ backgroundColor: phase.color }} />
+                  <span>{phase.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <input
+            id="video-scrubber"
+            type="range"
+            min={0}
+            max={Math.max(0.1, durationSec)}
+            step={0.01}
+            value={Math.min(durationSec, currentTimeSec)}
+            onChange={(e) => onTimeChange(Number(e.target.value))}
+            className="scrubber-input"
+            aria-label="Video frame timeline scrubber"
+          />
+        </div>
+
+        <div className="transport-controls">
+          <div className="transport-left">
+            <button
+              id="btn-step-back"
+              type="button"
+              className="icon-btn"
+              onClick={() => onStepFrame(-1)}
+              title="Step back 1 frame"
+              aria-label="Step back one frame"
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <button
+              id="btn-play-pause"
+              type="button"
+              className="play-btn"
+              onClick={onTogglePlay}
+              aria-label={isPlaying ? 'Pause video' : 'Play video'}
+            >
+              {isPlaying ? <Pause size={17} /> : <Play size={17} />}
+              <span>{isPlaying ? 'Pause' : 'Play'}</span>
+            </button>
+            <button
+              id="btn-step-forward"
+              type="button"
+              className="icon-btn"
+              onClick={() => onStepFrame(1)}
+              title="Step forward 1 frame"
+              aria-label="Step forward one frame"
+            >
+              <ChevronRight size={18} />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn ${loop ? 'is-toggled' : ''}`}
+              onClick={onToggleLoop}
+              title="Loop clip"
+              aria-label="Toggle loop"
+            >
+              <Repeat size={15} />
+            </button>
+            <span className="transport-time">
+              {formatTime(currentTimeSec)} / {formatTime(durationSec)}
+            </span>
+          </div>
+
+          <div className="speed-group" role="group" aria-label="Playback speed">
+            {SPEEDS.map((spd) => (
+              <button
+                key={spd}
+                type="button"
+                className={`speed-btn ${playbackRate === spd ? 'is-active' : ''}`}
+                onClick={() => onPlaybackRateChange(spd)}
+              >
+                {spd}x
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Motion Overlay & Manual Coaching Drawing Tools */}
+      <div className="tools-deck">
+        <div className="tools-group">
+          <span className="tools-label">Tracking Overlay</span>
+          <div className="toggle-chips">
+            <button
+              type="button"
+              className={`chip-toggle ${overlayOptions.showSkeleton ? 'is-on' : ''}`}
+              onClick={() => onToggleOverlay('showSkeleton')}
+            >
+              <Minus size={13} />
+              <span>Lines</span>
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${overlayOptions.showDots ? 'is-on' : ''}`}
+              onClick={() => onToggleOverlay('showDots')}
+            >
+              <CircleDot size={13} />
+              <span>Dots</span>
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${overlayOptions.showTrail ? 'is-on' : ''}`}
+              onClick={() => onToggleOverlay('showTrail')}
+            >
+              <Activity size={13} />
+              <span>Swing Trail</span>
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${overlayOptions.showAngles ? 'is-on' : ''}`}
+              onClick={() => onToggleOverlay('showAngles')}
+            >
+              <Compass size={13} />
+              <span>Live Angles</span>
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${overlayOptions.showRacketVector ? 'is-on' : ''}`}
+              onClick={() => onToggleOverlay('showRacketVector')}
+            >
+              <Crosshair size={13} />
+              <span>Racket Line</span>
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${overlayOptions.showPhaseGuides ? 'is-on' : ''}`}
+              onClick={() => onToggleOverlay('showPhaseGuides')}
+            >
+              <Eye size={13} />
+              <span>Axis Guides</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="tools-group">
+          <span className="tools-label">Manual Coach Markers</span>
+          <div className="toggle-chips">
+            <button
+              type="button"
+              className={`chip-toggle ${activeTool === 'select' ? 'is-tool-active' : ''}`}
+              onClick={() => onSelectTool('select')}
+            >
+              <MousePointer2 size={13} />
+              <span>Inspect</span>
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${activeTool === 'dot' ? 'is-tool-active' : ''}`}
+              onClick={() => onSelectTool('dot')}
+            >
+              <CircleDot size={13} />
+              <span>Track Dot</span>
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${activeTool === 'line' ? 'is-tool-active' : ''}`}
+              onClick={() => onSelectTool('line')}
+            >
+              <Minus size={13} />
+              <span>Ref Line</span>
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${activeTool === 'angle' ? 'is-tool-active' : ''}`}
+              onClick={() => onSelectTool('angle')}
+            >
+              <Compass size={13} />
+              <span>3-Pt Angle</span>
+            </button>
+
+            {activeTool === 'dot' && (
+              <select
+                aria-label="Dot marker track category"
+                className="dot-group-select"
+                value={dotTrackGroup}
+                onChange={(e) => onDotTrackGroupChange(e.target.value)}
+              >
+                {DOT_GROUPS.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {totalAnnotations > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="chip-toggle chip-subtle"
+                  onClick={onUndoAnnotation}
+                  title="Undo last marker"
+                >
+                  <RotateCcw size={13} />
+                  <span>Undo</span>
+                </button>
+                <button
+                  type="button"
+                  className="chip-toggle chip-danger"
+                  onClick={onClearAnnotations}
+                  title="Clear all manual markers"
+                >
+                  <Eraser size={13} />
+                  <span>Clear ({totalAnnotations})</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Live Frame Kinematic Telemetry Strip */}
+      <div className="telemetry-strip" aria-label="Live joint telemetry">
+        <div className="telemetry-cell">
+          <span className="telemetry-k">Active Knee Flex</span>
+          <strong className="telemetry-v">
+            {currentFrame ? `${Math.round(minKneeNow)}°` : '—'}
+          </strong>
+        </div>
+        <div className="telemetry-cell">
+          <span className="telemetry-k">Hitting Elbow</span>
+          <strong className="telemetry-v">
+            {currentFrame ? `${Math.round(currentFrame.angles.domElbow)}°` : '—'}
+          </strong>
+        </div>
+        <div className="telemetry-cell">
+          <span className="telemetry-k">Hip–Shoulder Coil</span>
+          <strong className="telemetry-v">
+            {currentFrame ? `${Math.round(currentFrame.angles.hipShoulderSep)}°` : '—'}
+          </strong>
+        </div>
+        <div className="telemetry-cell">
+          <span className="telemetry-k">Shoulder Tilt</span>
+          <strong className="telemetry-v">
+            {currentFrame ? `${Math.round(currentFrame.angles.shoulderTilt)}°` : '—'}
+          </strong>
+        </div>
+        <div className="telemetry-cell">
+          <span className="telemetry-k">Wrist Speed</span>
+          <strong className="telemetry-v accent-lime">
+            {currentFrame ? `${currentFrame.wristSpeed.toFixed(1)} u/s` : '—'}
+          </strong>
+        </div>
+      </div>
+    </section>
+  );
+};

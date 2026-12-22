@@ -1,0 +1,219 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection coachingReports (ID: auto-generated document ID) -> fields:
+//   ownerId: string (required, immutable, == request.auth.uid, size 1..128)
+//   playerName: string (required, mutable by owner, size 1..80)
+//   clipName: string (required, immutable, size 1..140)
+//   strokeType: string (required, immutable, enum: forehand|backhand|serve|volley)
+//   handedness: string (required, immutable, enum: right|left)
+//   overallRating: number (required, immutable, 0..10)
+//   ratingTier: string (required, immutable, size 1..80)
+//   pillarScores: list<map> (required, immutable, max 6 validated pillar maps)
+//   keyMetrics: map (required, immutable, exact 8 bounded numeric kinematic fields)
+//   strengths: list<string> (required, immutable, max 6 items, each <= 260 chars)
+//   corrections: list<string> (required, immutable, max 6 items, each <= 260 chars)
+//   drills: list<string> (required, immutable, max 6 items, each <= 260 chars)
+//   coachNotes: string (required, mutable by owner, size 0..2000)
+//   customAnnotationsCount: number (required, immutable, 0..500)
+//   durationSec: number (required, immutable, 0..3600)
+//   createdAt: timestamp (required, immutable, == request.time on create)
+//   updatedAt: timestamp (required, == request.time on create and update)
+//
+// Access Matrix:
+// Collection coachingReports ->
+//   get/list: owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+//   create: authenticated owner (request.resource.data.ownerId == request.auth.uid, full schema & timestamp checks);
+//   update: owner only -> mutable fields strictly limited to ['playerName', 'coachNotes', 'updatedAt'];
+//   delete: owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid).
+// All other paths: denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidStringItem(arr, idx, maxLen) {
+      return arr.size() <= idx || (arr[idx] is string && arr[idx].size() <= maxLen);
+    }
+
+    function isValidStringList6(arr, maxLen) {
+      return arr is list
+        && arr.size() <= 6
+        && isValidStringItem(arr, 0, maxLen)
+        && isValidStringItem(arr, 1, maxLen)
+        && isValidStringItem(arr, 2, maxLen)
+        && isValidStringItem(arr, 3, maxLen)
+        && isValidStringItem(arr, 4, maxLen)
+        && isValidStringItem(arr, 5, maxLen);
+    }
+
+    function isValidPillar(p) {
+      return p is map
+        && p.keys().hasAll(['key', 'label', 'score', 'measured', 'benchmark', 'status', 'detail'])
+        && p.keys().hasOnly(['key', 'label', 'score', 'measured', 'benchmark', 'status', 'detail'])
+        && p.key is string && p.key.size() >= 1 && p.key.size() <= 40
+        && p.label is string && p.label.size() >= 1 && p.label.size() <= 80
+        && p.score is number && p.score >= 0 && p.score <= 10
+        && p.measured is string && p.measured.size() <= 60
+        && p.benchmark is string && p.benchmark.size() <= 60
+        && p.status is string && p.status in ['optimal', 'developing', 'needs_work']
+        && p.detail is string && p.detail.size() <= 240;
+    }
+
+    function isValidPillarItem(arr, idx) {
+      return arr.size() <= idx || isValidPillar(arr[idx]);
+    }
+
+    function isValidPillarList6(arr) {
+      return arr is list
+        && arr.size() <= 6
+        && isValidPillarItem(arr, 0)
+        && isValidPillarItem(arr, 1)
+        && isValidPillarItem(arr, 2)
+        && isValidPillarItem(arr, 3)
+        && isValidPillarItem(arr, 4)
+        && isValidPillarItem(arr, 5);
+    }
+
+    function isValidKeyMetrics(m) {
+      return m is map
+        && m.keys().hasAll([
+          'minKneeAngle',
+          'contactElbowAngle',
+          'maxShoulderTilt',
+          'hipShoulderSep',
+          'peakWristSpeed',
+          'headStability',
+          'stanceRatio',
+          'framesAnalyzed'
+        ])
+        && m.keys().hasOnly([
+          'minKneeAngle',
+          'contactElbowAngle',
+          'maxShoulderTilt',
+          'hipShoulderSep',
+          'peakWristSpeed',
+          'headStability',
+          'stanceRatio',
+          'framesAnalyzed'
+        ])
+        && m.minKneeAngle is number && m.minKneeAngle >= 0 && m.minKneeAngle <= 180
+        && m.contactElbowAngle is number && m.contactElbowAngle >= 0 && m.contactElbowAngle <= 180
+        && m.maxShoulderTilt is number && m.maxShoulderTilt >= 0 && m.maxShoulderTilt <= 180
+        && m.hipShoulderSep is number && m.hipShoulderSep >= 0 && m.hipShoulderSep <= 180
+        && m.peakWristSpeed is number && m.peakWristSpeed >= 0 && m.peakWristSpeed <= 100
+        && m.headStability is number && m.headStability >= 0 && m.headStability <= 100
+        && m.stanceRatio is number && m.stanceRatio >= 0 && m.stanceRatio <= 10
+        && m.framesAnalyzed is number && m.framesAnalyzed >= 0 && m.framesAnalyzed <= 10000;
+    }
+
+    function isValidCoachingReport(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'playerName',
+          'clipName',
+          'strokeType',
+          'handedness',
+          'overallRating',
+          'ratingTier',
+          'pillarScores',
+          'keyMetrics',
+          'strengths',
+          'corrections',
+          'drills',
+          'coachNotes',
+          'customAnnotationsCount',
+          'durationSec',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'playerName',
+          'clipName',
+          'strokeType',
+          'handedness',
+          'overallRating',
+          'ratingTier',
+          'pillarScores',
+          'keyMetrics',
+          'strengths',
+          'corrections',
+          'drills',
+          'coachNotes',
+          'customAnnotationsCount',
+          'durationSec',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 80
+        && data.clipName is string && data.clipName.size() >= 1 && data.clipName.size() <= 140
+        && data.strokeType is string && data.strokeType in ['forehand', 'backhand', 'serve', 'volley']
+        && data.handedness is string && data.handedness in ['right', 'left']
+        && data.overallRating is number && data.overallRating >= 0 && data.overallRating <= 10
+        && data.ratingTier is string && data.ratingTier.size() >= 1 && data.ratingTier.size() <= 80
+        && isValidPillarList6(data.pillarScores)
+        && isValidKeyMetrics(data.keyMetrics)
+        && isValidStringList6(data.strengths, 260)
+        && isValidStringList6(data.corrections, 260)
+        && isValidStringList6(data.drills, 260)
+        && data.coachNotes is string && data.coachNotes.size() <= 2000
+        && data.customAnnotationsCount is number && data.customAnnotationsCount >= 0 && data.customAnnotationsCount <= 500
+        && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 3600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /coachingReports/{reportId} {
+      allow get, list: if isDocOwner();
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && isValidCoachingReport(request.resource.data);
+
+      allow update: if isDocOwner()
+        && isValidCoachingReport(request.resource.data)
+        && areImmutableFieldsUnchanged([
+          'ownerId',
+          'clipName',
+          'strokeType',
+          'handedness',
+          'overallRating',
+          'ratingTier',
+          'pillarScores',
+          'keyMetrics',
+          'strengths',
+          'corrections',
+          'drills',
+          'customAnnotationsCount',
+          'durationSec',
+          'createdAt'
+        ])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'playerName',
+          'coachNotes',
+          'updatedAt'
+        ])
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isDocOwner();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

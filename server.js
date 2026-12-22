@@ -1,0 +1,50 @@
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const port = Number(process.env.PORT) || 8080;
+const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+
+app.disable('x-powered-by');
+app.use(express.json({ limit: '1mb' }));
+
+// Serve MediaPipe Tasks Vision WASM binaries directly from the same origin
+const wasmDir = path.join(__dirname, 'node_modules', '@mediapipe', 'tasks-vision', 'wasm');
+app.use(
+  '/mediapipe/wasm',
+  express.static(wasmDir, {
+    maxAge: '7d',
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('.wasm')) {
+        res.setHeader('Content-Type', 'application/wasm');
+      }
+    },
+  })
+);
+
+// Serve bundled pose model asset from dist/models (built by Vite) with public/models fallback
+const distModelsDir = path.join(__dirname, 'dist', 'models');
+const publicModelsDir = path.join(__dirname, 'public', 'models');
+app.use('/models', express.static(distModelsDir, { maxAge: '7d' }));
+app.use('/models', express.static(publicModelsDir, { maxAge: '7d' }));
+
+// Health check endpoint
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', service: 'strokelab' });
+});
+
+// Serve built Vite SPA
+const distDir = path.join(__dirname, 'dist');
+app.use(express.static(distDir, { maxAge: '1h' }));
+
+app.get('*', (_req, res) => {
+  res.sendFile(path.join(distDir, 'index.html'));
+});
+
+app.listen(port, host, () => {
+  console.log(`StrokeLab listening at http://localhost:${port}`);
+});

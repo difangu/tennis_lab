@@ -1,0 +1,111 @@
+{
+  "entities": {
+    "CoachingReport": {
+      "title": "Coaching Report",
+      "description": "Biomechanical tennis motion analysis report with 10-point rating, 6-pillar scores, tracked joint kinematics, and coach annotations.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the coach who owns this report",
+          "maxLength": 128
+        },
+        "playerName": {
+          "type": "string",
+          "description": "Name of the tennis player analyzed",
+          "maxLength": 80
+        },
+        "clipName": {
+          "type": "string",
+          "description": "Filename or demo title of the analyzed video clip",
+          "maxLength": 140
+        },
+        "strokeType": {
+          "type": "string",
+          "description": "Category of tennis stroke analyzed",
+          "pattern": "^(forehand|backhand|serve|volley)$"
+        },
+        "handedness": {
+          "type": "string",
+          "description": "Player dominant hitting hand",
+          "pattern": "^(right|left)$"
+        },
+        "overallRating": {
+          "type": "number",
+          "description": "Overall biomechanical rating from 0 to 10"
+        },
+        "ratingTier": {
+          "type": "string",
+          "description": "Performance tier label derived from the 10-point score",
+          "maxLength": 80
+        },
+        "pillarScores": {
+          "type": "array",
+          "description": "Up to 6 biomechanical pillar sub-scores with measured and benchmark values"
+        },
+        "keyMetrics": {
+          "type": "object",
+          "description": "Measured kinematic metrics extracted from tracked pose landmarks"
+        },
+        "strengths": {
+          "type": "array",
+          "description": "Detected biomechanical strengths from the clip"
+        },
+        "corrections": {
+          "type": "array",
+          "description": "Priority technical corrections identified by the coaching engine"
+        },
+        "drills": {
+          "type": "array",
+          "description": "Prescribed on-court corrective tennis drills"
+        },
+        "coachNotes": {
+          "type": "string",
+          "description": "Freeform notes entered by the tennis coach",
+          "maxLength": 2000
+        },
+        "customAnnotationsCount": {
+          "type": "number",
+          "description": "Number of manual tracking dots, lines, and angle protractors placed by the coach"
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Clip duration in seconds"
+        },
+        "createdAt": {
+          "type": "timestamp",
+          "description": "Server timestamp when the coaching report was created"
+        },
+        "updatedAt": {
+          "type": "timestamp",
+          "description": "Server timestamp when the coaching report was last updated"
+        }
+      },
+      "required": [
+        "ownerId",
+        "playerName",
+        "clipName",
+        "strokeType",
+        "handedness",
+        "overallRating",
+        "ratingTier",
+        "pillarScores",
+        "keyMetrics",
+        "strengths",
+        "corrections",
+        "drills",
+        "coachNotes",
+        "customAnnotationsCount",
+        "durationSec",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/coachingReports/{reportId}": {
+      "schema": "CoachingReport",
+      "description": "Private per-coach saved tennis motion analysis reports and ratings"
+    }
+  }
+}
