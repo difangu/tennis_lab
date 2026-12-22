@@ -636,12 +636,37 @@ export function computePerFrameFormRatings(frames, bio, strokeType, targetOveral
     let score = 7.0;
     let cue = `Base ${stance.toFixed(1)}x`;
 
-    if (t < loadT * 0.55) {
+    const effLoadT = Math.min(loadT, Math.max(frames[0].timeSec, impactT - impactHalfWin));
+
+    if (Math.abs(t - impactT) <= impactHalfWin) {
+      phase = 'Impact';
+      const idealEMin = strokeType === 'serve' ? 148 : strokeType === 'backhand' ? 130 : 124;
+      const idealEMax = strokeType === 'serve' ? 176 : strokeType === 'backhand' ? 172 : 165;
+      const elbowS = rangeScore(elbow, idealEMin, idealEMax, 38, 22);
+      const speedS =
+        strokeType === 'volley'
+          ? rangeScore(speed, 1.8, 5.2, 1.5, 4.5)
+          : rangeScore(speed, 4.2, 14.0, 3.6, 8);
+      score = elbowS * 0.38 + speedS * 0.34 + headScore * 0.16 + spineScore * 0.12;
+      cue =
+        elbow < idealEMin - 10
+          ? `Elbow ${Math.round(elbow)}°`
+          : speedS >= elbowS
+            ? `Whip ${speed.toFixed(1)} u/s`
+            : `Elbow ${Math.round(elbow)}°`;
+    } else if (t > impactT + impactHalfWin) {
+      phase = t <= finishT + 0.25 ? 'Finish' : 'Recover';
+      const finBase = rangeScore(stance, 1.24, 2.2, 0.55, 0.75);
+      const finSpine = rangeScore(lean, 2, 21, 10, 24);
+      const finKnee = rangeScore(minKnee, 128, 168, 35, 20);
+      score = finSpine * 0.36 + finBase * 0.34 + headScore * 0.18 + finKnee * 0.12;
+      cue = finSpine < finBase ? `Spine ${Math.round(lean)}°` : `Base ${stance.toFixed(1)}x`;
+    } else if (t < effLoadT * 0.55) {
       phase = 'Ready';
       const readyKnee = rangeScore(minKnee, 128, 158, 35, 25);
       score = readyKnee * 0.35 + baseScore * 0.3 + spineScore * 0.2 + headScore * 0.15;
       cue = `Knee ${Math.round(minKnee)}°`;
-    } else if (t <= loadT + (impactT - loadT) * 0.42) {
+    } else if (t <= Math.min(effLoadT + Math.max(0, impactT - effLoadT) * 0.42, impactT - impactHalfWin)) {
       phase = 'Load';
       if (strokeType === 'serve') {
         const kneeS = rangeScore(minKnee, 108, 136, 34, 38);
@@ -665,7 +690,7 @@ export function computePerFrameFormRatings(frames, bio, strokeType, targetOveral
               ? `Coil ${Math.round(coil)}°`
               : `Knee ${Math.round(minKnee)}°`;
       }
-    } else if (t < impactT - impactHalfWin) {
+    } else {
       phase = 'Drop';
       const driveKnee = rangeScore(minKnee, 118, 154, 34, 28);
       const buildSpeed =
@@ -675,29 +700,6 @@ export function computePerFrameFormRatings(frames, bio, strokeType, targetOveral
       const coilS = strokeType === 'serve' ? rangeScore(tilt, 16, 40, 16, 22) : rangeScore(coil, 18, 50, 18, 24);
       score = buildSpeed * 0.34 + driveKnee * 0.28 + coilS * 0.22 + headScore * 0.16;
       cue = `Whip ${speed.toFixed(1)} u/s`;
-    } else if (t <= impactT + impactHalfWin) {
-      phase = 'Impact';
-      const idealEMin = strokeType === 'serve' ? 148 : strokeType === 'backhand' ? 130 : 124;
-      const idealEMax = strokeType === 'serve' ? 176 : strokeType === 'backhand' ? 172 : 165;
-      const elbowS = rangeScore(elbow, idealEMin, idealEMax, 38, 22);
-      const speedS =
-        strokeType === 'volley'
-          ? rangeScore(speed, 1.8, 5.2, 1.5, 4.5)
-          : rangeScore(speed, 4.2, 14.0, 3.6, 8);
-      score = elbowS * 0.38 + speedS * 0.34 + headScore * 0.16 + spineScore * 0.12;
-      cue =
-        elbow < idealEMin - 10
-          ? `Elbow ${Math.round(elbow)}°`
-          : speedS >= elbowS
-            ? `Whip ${speed.toFixed(1)} u/s`
-            : `Elbow ${Math.round(elbow)}°`;
-    } else {
-      phase = t <= finishT + 0.25 ? 'Finish' : 'Recover';
-      const finBase = rangeScore(stance, 1.24, 2.2, 0.55, 0.75);
-      const finSpine = rangeScore(lean, 2, 21, 10, 24);
-      const finKnee = rangeScore(minKnee, 128, 168, 35, 20);
-      score = finSpine * 0.36 + finBase * 0.34 + headScore * 0.18 + finKnee * 0.12;
-      cue = finSpine < finBase ? `Spine ${Math.round(lean)}°` : `Base ${stance.toFixed(1)}x`;
     }
 
     return {
