@@ -77,11 +77,26 @@ app.post('/api/multi-agent/analyze', (req, res) => {
   }
 });
 
-// Serve built Vite SPA
+// Serve hashed Vite assets with immutable long-term cache; never cache index.html
 const distDir = path.join(__dirname, 'dist');
-app.use(express.static(distDir, { maxAge: '1h' }));
+app.use(
+  '/assets',
+  express.static(path.join(distDir, 'assets'), {
+    maxAge: '30d',
+    immutable: true,
+  })
+);
+app.use(
+  express.static(distDir, {
+    index: false,
+    maxAge: '1h',
+  })
+);
 
 app.get('*', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   res.sendFile(path.join(distDir, 'index.html'));
 });
 

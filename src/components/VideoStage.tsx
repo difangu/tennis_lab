@@ -451,6 +451,74 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         </button>
       </div>
 
+      {/* Above-the-Fold Pro Ghost Body & 4-Agent Swing Path Quick Switcher */}
+      <div
+        className="ghost-studio-bar"
+        aria-label="Pro Ghost animation and 4-agent swing path overlay"
+      >
+        <div className="ghost-row">
+          <div className="ghost-controls-left">
+            <span className="tools-label">
+              <UserCheck size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+              Pro Ghost Overlay
+            </span>
+            <div className="toggle-chips">
+              <button
+                type="button"
+                className={`ghost-coach-pill ${ghostCoach === null ? 'is-active' : ''}`}
+                onClick={() => setGhostCoach(null)}
+              >
+                Off
+              </button>
+              {PRO_COACH_ORDER.map((cid) => {
+                const meta = PRO_COACH_META[cid];
+                const isActive = ghostCoach === cid;
+                return (
+                  <button
+                    key={cid}
+                    id={`btn-ghost-${cid}`}
+                    type="button"
+                    className={`ghost-coach-pill ${isActive ? 'is-active' : ''}`}
+                    style={{ borderColor: isActive ? meta.color : undefined }}
+                    onClick={() => setGhostCoach(isActive ? null : cid)}
+                  >
+                    <span className="coach-dot-pip" style={{ backgroundColor: meta.color }} />
+                    <span>{meta.shortName}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="toggle-chips" role="group" aria-label="4-Agent Swing Path mode">
+            <button
+              id="btn-paths-all"
+              type="button"
+              className={`chip-toggle ${swingPathMode === 'all' ? 'is-on' : ''}`}
+              onClick={() => setSwingPathMode('all')}
+            >
+              All 4 Swing Paths
+            </button>
+            <button
+              id="btn-paths-active"
+              type="button"
+              className={`chip-toggle ${swingPathMode === 'active' ? 'is-on' : ''}`}
+              onClick={() => setSwingPathMode('active')}
+            >
+              Active Path
+            </button>
+            <button
+              id="btn-paths-off"
+              type="button"
+              className={`chip-toggle ${swingPathMode === 'off' ? 'is-on' : ''}`}
+              onClick={() => setSwingPathMode('off')}
+            >
+              Paths Off
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* Main Viewport: Video + Synchronized Motion Tracking Canvas */}
       <div
         className={`viewport-frame ${isDraggingFile ? 'is-drag-over' : ''}`}
@@ -678,107 +746,10 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         </div>
       </div>
 
-      {/* Pro Ghost Animation & 4-Agent Swing Path Studio Bar */}
-      <div className="ghost-studio-bar" aria-label="Pro Ghost animation and 4-agent swing path overlay">
-        <div className="ghost-row">
-          <div className="ghost-controls-left">
-            <span className="tools-label">
-              <UserCheck size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-              Pro Ghost Body
-            </span>
-            <div className="toggle-chips">
-              <button
-                type="button"
-                className={`ghost-coach-pill ${ghostCoach === null ? 'is-active' : ''}`}
-                onClick={() => setGhostCoach(null)}
-              >
-                Off
-              </button>
-              {PRO_COACH_ORDER.map((cid) => {
-                const meta = PRO_COACH_META[cid];
-                const isActive = ghostCoach === cid;
-                return (
-                  <button
-                    key={cid}
-                    id={`btn-ghost-${cid}`}
-                    type="button"
-                    className={`ghost-coach-pill ${isActive ? 'is-active' : ''}`}
-                    style={{ borderColor: isActive ? meta.color : undefined }}
-                    onClick={() => setGhostCoach(isActive ? null : cid)}
-                  >
-                    <span className="coach-dot-pip" style={{ backgroundColor: meta.color }} />
-                    <span>{meta.shortName}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {proGhostFrame && (
-            <span className="ghost-sig-tag" style={{ color: proGhostFrame.color }}>
-              {proGhostFrame.signatureLabel}
-            </span>
-          )}
-        </div>
-
-        <div className="ghost-row">
-          <div className="ghost-controls-left">
-            <span className="tools-label">4-Agent Swing Paths</span>
-            <div className="toggle-chips">
-              <button
-                id="btn-paths-all"
-                type="button"
-                className={`chip-toggle ${swingPathMode === 'all' ? 'is-on' : ''}`}
-                onClick={() => setSwingPathMode('all')}
-              >
-                All 4 Coaches
-              </button>
-              <button
-                id="btn-paths-active"
-                type="button"
-                className={`chip-toggle ${swingPathMode === 'active' ? 'is-on' : ''}`}
-                onClick={() => setSwingPathMode('active')}
-              >
-                Active Ghost Only
-              </button>
-              <button
-                id="btn-paths-off"
-                type="button"
-                className={`chip-toggle ${swingPathMode === 'off' ? 'is-on' : ''}`}
-                onClick={() => setSwingPathMode('off')}
-              >
-                Off
-              </button>
-            </div>
-          </div>
-
-          {proGhostFrame && currentFrame && (
-            <div className="ghost-delta-strip" title="Live player joint angle minus Pro Ghost angle">
-              <span>
-                vs {PRO_COACH_META[proGhostFrame.coachId].shortName}:
-              </span>
-              <span>
-                Elbow{' '}
-                <strong>
-                  {Math.round(currentFrame.angles.domElbow - proGhostFrame.angles.domElbow) >= 0
-                    ? '+'
-                    : ''}
-                  {Math.round(currentFrame.angles.domElbow - proGhostFrame.angles.domElbow)}°
-                </strong>
-              </span>
-              <span>
-                Knee{' '}
-                <strong>
-                  {Math.round(minKneeNow - proGhostFrame.angles.minKnee) >= 0 ? '+' : ''}
-                  {Math.round(minKneeNow - proGhostFrame.angles.minKnee)}°
-                </strong>
-              </span>
-            </div>
-          )}
-        </div>
-
-        {(ghostCoach !== null || swingPathMode !== 'off') && (
-          <div className="ghost-sliders-row">
+      {/* Pro Ghost Fine-Tune Alignment & Live Angle Delta Strip */}
+      {(ghostCoach !== null || swingPathMode !== 'off') && (
+        <div className="ghost-studio-bar" aria-label="Pro Ghost camera alignment and live deltas">
+          <div className="ghost-row">
             <div className="ghost-sliders-group">
               <label className="ghost-slider-field">
                 <span>Camera Angle</span>
@@ -822,9 +793,31 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 </label>
               )}
             </div>
+
+            {proGhostFrame && currentFrame && (
+              <div className="ghost-delta-strip" title="Live player joint angle minus Pro Ghost angle">
+                <span>vs {PRO_COACH_META[proGhostFrame.coachId].shortName}:</span>
+                <span>
+                  Elbow{' '}
+                  <strong>
+                    {Math.round(currentFrame.angles.domElbow - proGhostFrame.angles.domElbow) >= 0
+                      ? '+'
+                      : ''}
+                    {Math.round(currentFrame.angles.domElbow - proGhostFrame.angles.domElbow)}°
+                  </strong>
+                </span>
+                <span>
+                  Knee{' '}
+                  <strong>
+                    {Math.round(minKneeNow - proGhostFrame.angles.minKnee) >= 0 ? '+' : ''}
+                    {Math.round(minKneeNow - proGhostFrame.angles.minKnee)}°
+                  </strong>
+                </span>
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Motion Overlay & Manual Coaching Drawing Tools */}
       <div className="tools-deck">

@@ -340,21 +340,21 @@ export function renderProGhostBody(
   // Translucent athletic volumetric colors tinted by the coach's signature accent
   const limbFillNear =
     ghost.coachId === 'federer'
-      ? 'rgba(56, 189, 248, 0.36)'
+      ? 'rgba(125, 211, 252, 0.44)'
       : ghost.coachId === 'alcaraz'
-        ? 'rgba(212, 240, 50, 0.34)'
+        ? 'rgba(212, 240, 50, 0.38)'
         : ghost.coachId === 'nadal'
-          ? 'rgba(234, 106, 61, 0.36)'
-          : 'rgba(34, 197, 94, 0.36)';
+          ? 'rgba(234, 106, 61, 0.42)'
+          : 'rgba(34, 197, 94, 0.40)';
   const limbFillFar =
     ghost.coachId === 'federer'
-      ? 'rgba(14, 116, 144, 0.28)'
+      ? 'rgba(56, 189, 248, 0.28)'
       : ghost.coachId === 'alcaraz'
-        ? 'rgba(132, 160, 22, 0.26)'
+        ? 'rgba(132, 160, 22, 0.28)'
         : ghost.coachId === 'nadal'
-          ? 'rgba(154, 52, 18, 0.28)'
+          ? 'rgba(154, 52, 18, 0.30)'
           : 'rgba(21, 128, 61, 0.28)';
-  const rimStroke = ghost.color;
+  const rimStroke = ghost.coachId === 'federer' ? '#BAE6FD' : ghost.color;
 
   // 2. Build depth-sorted draw primitives (back-to-front painter's algorithm!)
   type DrawItem = { z: number; draw: () => void };
@@ -385,46 +385,60 @@ export function renderProGhostBody(
   };
 
   // Legs + athletic shoes
-  addLimb(lh, lk, 10.5, 7.6);
-  addLimb(lk, la, 7.2, 4.8);
-  addLimb(la, lt, 5.2, 4.2);
-  addLimb(rh, rk, 10.5, 7.6);
-  addLimb(rk, ra, 7.2, 4.8);
-  addLimb(ra, rt, 5.2, 4.2);
+  addLimb(lh, lk, 10.5, 7.4);
+  addLimb(lk, la, 7.2, 4.6);
+  addLimb(la, lt, 5.2, 4.0);
+  addLimb(rh, rk, 10.5, 7.4);
+  addLimb(rk, ra, 7.2, 4.6);
+  addLimb(ra, rt, 5.2, 4.0);
 
   // Arms (non-dominant & dominant hitting arm)
-  addLimb(ls, le, 6.8, 5.4);
-  addLimb(le, lw, 5.2, 3.8);
-  addLimb(rs, re, 7.2, 5.6, true);
-  addLimb(re, rw, 5.4, 4.0, true);
+  addLimb(ls, le, 6.8, 5.2);
+  addLimb(le, lw, 5.0, 3.6);
+  addLimb(rs, re, 7.4, 5.6, true);
+  addLimb(re, rw, 5.4, 3.8, true);
 
-  // Sculpted Athletic Torso (with subtle 3D shoulder-to-hip taper & waist)
+  // Sculpted Athletic V-Taper Torso (curved traps/shoulders tapering cleanly into athletic waist & hips)
   const torsoZ = (ls.z + rs.z + lh.z + rh.z) / 4;
   items.push({
     z: torsoZ,
     draw: () => {
+      const sMid = { x: (ls.x + rs.x) / 2, y: (ls.y + rs.y) / 2 };
+      const hMid = { x: (lh.x + rh.x) / 2, y: (lh.y + rh.y) / 2 };
+      const waistL = {
+        x: ls.x * 0.22 + lh.x * 0.78 + (hMid.x - lh.x) * 0.16,
+        y: ls.y * 0.35 + lh.y * 0.65,
+      };
+      const waistR = {
+        x: rs.x * 0.22 + rh.x * 0.78 + (hMid.x - rh.x) * 0.16,
+        y: rs.y * 0.35 + rh.y * 0.65,
+      };
+      const shoulderTop = {
+        x: neck.x,
+        y: sMid.y - 6 * u,
+      };
+
       const grad = ctx.createLinearGradient(ls.x, ls.y, rh.x, rh.y);
       grad.addColorStop(0, limbFillNear);
       grad.addColorStop(1, limbFillFar);
       ctx.fillStyle = grad;
       ctx.strokeStyle = rimStroke;
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.65;
       ctx.beginPath();
       ctx.moveTo(ls.x, ls.y);
-      ctx.lineTo(rs.x, rs.y);
-      ctx.lineTo(rh.x, rh.y);
+      ctx.quadraticCurveTo(shoulderTop.x, shoulderTop.y, rs.x, rs.y);
+      ctx.quadraticCurveTo(waistR.x, waistR.y, rh.x, rh.y);
       ctx.lineTo(lh.x, lh.y);
+      ctx.quadraticCurveTo(waistL.x, waistL.y, ls.x, ls.y);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
       // Subtle central spine centerline inside ghost torso
-      const sMid = { x: (ls.x + rs.x) / 2, y: (ls.y + rs.y) / 2 };
-      const hMid = { x: (lh.x + rh.x) / 2, y: (lh.y + rh.y) / 2 };
       ctx.save();
       ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.65)';
+      ctx.lineWidth = 1.25;
       ctx.beginPath();
       ctx.moveTo(sMid.x, sMid.y);
       ctx.lineTo(hMid.x, hMid.y);
