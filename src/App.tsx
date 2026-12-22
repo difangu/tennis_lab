@@ -3,6 +3,7 @@ import { FolderKanban, LogIn, LogOut } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
   AnnotationTool,
+  CoachId,
   CoachingReportRecord,
   CustomAngle,
   CustomDot,
@@ -10,12 +11,14 @@ import type {
   DemoClipMeta,
   FrameKinematics,
   Handedness,
+  MultiAgentAnalysisResponse,
   OverlayOptions,
   StrokeType,
 } from './types';
 import { computeFrameKinematics, evaluateClipBiomechanics } from './engine/biomechanics';
 import { DEMO_CLIPS, generateDemoTimeline } from './engine/demoClips';
 import { poseTracker, type TrackerStatus } from './engine/poseTracker';
+import { runBackendMultiAgentAnalysis } from './lib/multiAgentClient';
 import {
   deleteCoachingReport,
   saveCoachingReport,
@@ -64,6 +67,15 @@ export const App: React.FC = () => {
   const [scanProgress, setScanProgress] = useState<number>(0);
   const [trackerStatus, setTrackerStatus] = useState<TrackerStatus>('idle');
 
+  // Multi-agent backend council state (Alcaraz, Federer, Nadal, Ferrero + Patrick Mouratoglou)
+  const [multiAgent, setMultiAgent] = useState<MultiAgentAnalysisResponse | null>(null);
+  const [isCouncilRunning, setIsCouncilRunning] = useState<boolean>(false);
+  const [councilError, setCouncilError] = useState<string | null>(null);
+  const [activeCoachFilter, setActiveCoachFilter] = useState<
+    'consensus' | Exclude<CoachId, 'mouratoglou'>
+  >('consensus');
+  const [debateTrigger, setDebateTrigger] = useState<number>(0);
+
   // Overlay & manual annotation state
   const [overlayOptions, setOverlayOptions] = useState<OverlayOptions>({
     showSkeleton: true,
@@ -72,6 +84,7 @@ export const App: React.FC = () => {
     showAngles: true,
     showRacketVector: true,
     showPhaseGuides: false,
+    showCoachVectors: true,
   });
   const [activeTool, setActiveTool] = useState<AnnotationTool>('select');
   const [dotTrackGroup, setDotTrackGroup] = useState<string>('racket-tip');
@@ -130,25 +143,102 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Demo clip timeline (generated deterministically from stroke keyframes)
+  // Raw demo clip timeline (generated deterministically from stroke keyframes)
   const demoFrames = useMemo(
     () => generateDemoTimeline(activeDemoId, handedness),
     [activeDemoId, handedness]
   );
 
-  const activeFrames = mode === 'demo' ? demoFrames : uploadedFrames;
+  const rawFrames = mode === 'demo' ? demoFrames : uploadedFrames;
+  const manualAnnotationsCount = customDots.length + customLines.length + customAngles.length;
 
-  // Evaluate 10-point biomechanical rating whenever frames, stroke, or handedness change
+  // Dispatch raw tracked frames to the 5-agent backend council (Alcaraz, Federer, Nadal, Ferrero + Mouratoglou)
+  useEffect(() => {
+    if (rawFrames.length === 0) {
+      setMultiAgent(null);
+      setCouncilError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setIsCouncilRunning(true);
+    setCouncilError(null);
+
+    runBackendMultiAgentAnalysis({
+      frames: rawFrames,
+      strokeType,
+      handedness,
+      clipName,
+      manualAnnotationsCount,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setMultiAgent(res);
+          setIsCouncilRunning(false);
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setCouncilError(err instanceof Error ? err.message : 'Unable to reach coaching council.');
+        setIsCouncilRunning(false);
+      });
+
+    return () => controller.abort();
+  }, [rawFrames, strokeType, handedness, clipName, debateTrigger]);
+
+  // Prefer backend-refined dots & lines once the multi-agent council finishes refining them
+  const activeFrames = useMemo(() => {
+    if (
+      multiAgent &&
+      multiAgent.refinedFrames.length > 0 &&
+      multiAgent.clipName === clipName &&
+      multiAgent.strokeType === strokeType &&
+      multiAgent.handedness === handedness
+    ) {
+      return multiAgent.refinedFrames;
+    }
+    return rawFrames;
+  }, [multiAgent, rawFrames, clipName, strokeType, handedness]);
+
+  // Local instant fallback evaluation while backend council runs, then replaced by Mouratoglou's final consensus
   const evaluation = useMemo(() => {
+    if (
+      multiAgent &&
+      multiAgent.clipName === clipName &&
+      multiAgent.strokeType === strokeType &&
+      multiAgent.handedness === handedness
+    ) {
+      return multiAgent.evaluation;
+    }
     if (mode === 'upload' && activeFrames.length === 0 && liveUploadFrame) {
       return evaluateClipBiomechanics([liveUploadFrame], strokeType, handedness);
     }
     return evaluateClipBiomechanics(activeFrames, strokeType, handedness);
-  }, [mode, activeFrames, liveUploadFrame, strokeType, handedness]);
+  }, [multiAgent, mode, activeFrames, liveUploadFrame, clipName, strokeType, handedness]);
+
+  // Active coach overlay vectors rendered onto the video canvas
+  const agentOverlayLines = useMemo(() => {
+    if (!multiAgent) return [];
+    return activeCoachFilter === 'consensus'
+      ? multiAgent.consensusOverlays.lines
+      : multiAgent.consensusOverlays.allProposedLines;
+  }, [multiAgent, activeCoachFilter]);
+
+  const agentOverlayDots = useMemo(() => {
+    if (!multiAgent) return [];
+    return activeCoachFilter === 'consensus'
+      ? multiAgent.consensusOverlays.dots
+      : multiAgent.consensusOverlays.allProposedDots;
+  }, [multiAgent, activeCoachFilter]);
 
   // Resolve current frame closest to currentTimeSec
   const currentFrame = useMemo<FrameKinematics | null>(() => {
-    if (mode === 'upload' && liveUploadFrame && Math.abs(liveUploadFrame.timeSec - currentTimeSec) < 0.08) {
+    if (
+      mode === 'upload' &&
+      liveUploadFrame &&
+      Math.abs(liveUploadFrame.timeSec - currentTimeSec) < 0.08
+    ) {
       return liveUploadFrame;
     }
     if (activeFrames.length === 0) return liveUploadFrame;
@@ -275,6 +365,7 @@ export const App: React.FC = () => {
     setDurationSec(meta.durationSec);
     setCurrentTimeSec(0);
     setIsPlaying(true);
+    setActiveCoachFilter('consensus');
     setCustomDots([]);
     setCustomLines([]);
     setCustomAngles([]);
@@ -290,6 +381,8 @@ export const App: React.FC = () => {
     setClipName(file.name);
     setUploadedFrames([]);
     setLiveUploadFrame(null);
+    setMultiAgent(null);
+    setActiveCoachFilter('consensus');
     livePrevFrameRef.current = null;
     setCurrentTimeSec(0);
     setIsPlaying(false);
@@ -315,7 +408,6 @@ export const App: React.FC = () => {
     if (mode === 'upload' && videoRef.current) {
       videoRef.current.currentTime = clamped;
       if (trackerStatus === 'ready' && !isScanning) {
-        // Trigger a single pose refresh after seek settles
         const vid = videoRef.current;
         const onSeeked = () => {
           const lms = poseTracker.detectFrame(vid);
@@ -327,6 +419,11 @@ export const App: React.FC = () => {
         vid.addEventListener('seeked', onSeeked, { once: true });
       }
     }
+  };
+
+  const handleJumpFromDebate = (t: number) => {
+    setIsPlaying(false);
+    handleTimeChange(t);
   };
 
   const handleStepFrame = (delta: number) => {
@@ -400,6 +497,15 @@ export const App: React.FC = () => {
         activeUser = res.user;
       }
 
+      const fallbackScore = evaluation.overallRating;
+      const councilRatings = multiAgent?.orchestratorVerdict.councilRatings ?? {
+        alcaraz: fallbackScore,
+        federer: fallbackScore,
+        nadal: fallbackScore,
+        ferrero: fallbackScore,
+        mouratoglou: fallbackScore,
+      };
+
       await saveCoachingReport(activeUser.uid, {
         ownerId: activeUser.uid,
         playerName: playerName.trim() || 'Player Session',
@@ -414,13 +520,16 @@ export const App: React.FC = () => {
         corrections: evaluation.corrections,
         drills: evaluation.drills,
         coachNotes: coachNotes.trim(),
-        customAnnotationsCount: customDots.length + customLines.length + customAngles.length,
+        customAnnotationsCount: manualAnnotationsCount,
         durationSec,
+        orchestratorSummary:
+          multiAgent?.orchestratorVerdict.executiveSummary ?? evaluation.summary,
+        councilRatings,
       });
 
       setSaveFeedback({
         type: 'success',
-        message: `Saved ${evaluation.overallRating.toFixed(1)}/10 coaching report to your library.`,
+        message: `Saved ${evaluation.overallRating.toFixed(1)}/10 Mouratoglou council report to your library.`,
       });
     } catch (err) {
       setSaveFeedback({
@@ -442,7 +551,9 @@ export const App: React.FC = () => {
           </div>
           <div>
             <h1 className="brand-title">StrokeLab</h1>
-            <span className="brand-subtitle">Tennis Biomechanics &amp; Motion Studio</span>
+            <span className="brand-subtitle">
+              5-Coach Biomechanics Council &amp; Motion Studio
+            </span>
           </div>
         </div>
 
@@ -556,10 +667,22 @@ export const App: React.FC = () => {
           onClearAnnotations={handleClearAnnotations}
           phases={evaluation.phases}
           currentFrame={currentFrame}
+          agentOverlayLines={agentOverlayLines}
+          agentOverlayDots={agentOverlayDots}
+          activeCoachFilter={activeCoachFilter}
+          trackingRefinement={multiAgent?.trackingRefinement ?? null}
+          isCouncilRunning={isCouncilRunning}
         />
 
         <RatingPanel
           evaluation={evaluation}
+          multiAgent={multiAgent}
+          isCouncilRunning={isCouncilRunning}
+          councilError={councilError}
+          activeCoachFilter={activeCoachFilter}
+          onSelectCoachFilter={setActiveCoachFilter}
+          onJumpToTime={handleJumpFromDebate}
+          onRerunDebate={() => setDebateTrigger((n) => n + 1)}
           strokeType={strokeType}
           handedness={handedness}
           playerName={playerName}

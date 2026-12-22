@@ -72,6 +72,15 @@
           "type": "number",
           "description": "Clip duration in seconds"
         },
+        "orchestratorSummary": {
+          "type": "string",
+          "description": "Patrick Mouratoglou final executive summary from the 5-coach backend debate",
+          "maxLength": 600
+        },
+        "councilRatings": {
+          "type": "object",
+          "description": "Individual 0-10 ratings from Alcaraz, Federer, Nadal, Juan Carlos Ferrero, and Mouratoglou"
+        },
         "createdAt": {
           "type": "timestamp",
           "description": "Server timestamp when the coaching report was created"
@@ -97,6 +106,8 @@
         "coachNotes",
         "customAnnotationsCount",
         "durationSec",
+        "orchestratorSummary",
+        "councilRatings",
         "createdAt",
         "updatedAt"
       ]

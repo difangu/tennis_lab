@@ -20,7 +20,10 @@ import {
   Upload,
 } from 'lucide-react';
 import type {
+  AgentOverlayDot,
+  AgentOverlayLine,
   AnnotationTool,
+  CoachId,
   CustomAngle,
   CustomDot,
   CustomLine,
@@ -29,6 +32,7 @@ import type {
   Handedness,
   OverlayOptions,
   StrokePhaseMarker,
+  TrackingRefinementTelemetry,
 } from '../types';
 import { angleBetween } from '../engine/biomechanics';
 import { renderBiomechanicsOverlay } from '../engine/canvasRenderer';
@@ -76,6 +80,11 @@ interface VideoStageProps {
   onClearAnnotations: () => void;
   phases: StrokePhaseMarker[];
   currentFrame: FrameKinematics | null;
+  agentOverlayLines: AgentOverlayLine[];
+  agentOverlayDots: AgentOverlayDot[];
+  activeCoachFilter: 'consensus' | Exclude<CoachId, 'mouratoglou'>;
+  trackingRefinement: TrackingRefinementTelemetry | null;
+  isCouncilRunning: boolean;
 }
 
 const DOT_GROUPS = [
@@ -135,6 +144,11 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   onClearAnnotations,
   phases,
   currentFrame,
+  agentOverlayLines,
+  agentOverlayDots,
+  activeCoachFilter,
+  trackingRefinement,
+  isCouncilRunning,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -194,6 +208,9 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       currentTimeSec,
       draftLine,
       draftAnglePts,
+      agentOverlayLines,
+      agentOverlayDots,
+      activeCoachFilter,
     });
   }, [
     mode,
@@ -207,6 +224,9 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     currentTimeSec,
     draftLine,
     draftAnglePts,
+    agentOverlayLines,
+    agentOverlayDots,
+    activeCoachFilter,
   ]);
 
   const getNormCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -411,6 +431,21 @@ export const VideoStage: React.FC<VideoStageProps> = ({
           </div>
 
           <div className="hud-right-chips">
+            {isCouncilRunning ? (
+              <div className="hud-council-chip">
+                <RefreshCw size={12} className="spin" />
+                <span>5-Coach Debate…</span>
+              </div>
+            ) : trackingRefinement ? (
+              <div className="hud-council-chip" title={trackingRefinement.summary}>
+                <Sparkles size={12} />
+                <span>
+                  {activeCoachFilter === 'consensus'
+                    ? `Mouratoglou Refined (+${trackingRefinement.trackingConfidenceGain}%)`
+                    : `${activeCoachFilter.charAt(0).toUpperCase() + activeCoachFilter.slice(1)} Lens`}
+                </span>
+              </div>
+            ) : null}
             {mode === 'upload' && (
               <button
                 type="button"
@@ -619,6 +654,14 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             >
               <Eye size={13} />
               <span>Axis Guides</span>
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${overlayOptions.showCoachVectors ? 'is-on' : ''}`}
+              onClick={() => onToggleOverlay('showCoachVectors')}
+            >
+              <Sparkles size={13} />
+              <span>Coach Vectors</span>
             </button>
           </div>
         </div>

@@ -220,6 +220,16 @@ export const ReportsDrawer: React.FC<ReportsDrawerProps> = ({
                         <span>Head: {rep.keyMetrics.headStability}%</span>
                       </div>
 
+                      {rep.councilRatings && (
+                        <div className="report-council-inline">
+                          <span>CA {rep.councilRatings.alcaraz.toFixed(1)}</span>
+                          <span>RF {rep.councilRatings.federer.toFixed(1)}</span>
+                          <span>RN {rep.councilRatings.nadal.toFixed(1)}</span>
+                          <span>JF {rep.councilRatings.ferrero.toFixed(1)}</span>
+                          <strong>PM {rep.councilRatings.mouratoglou.toFixed(1)}</strong>
+                        </div>
+                      )}
+
                       {isEditing ? (
                         <div className="report-edit-form">
                           <input

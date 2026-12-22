@@ -6,14 +6,29 @@ import {
   CheckCircle2,
   ClipboardList,
   ExternalLink,
+  MessageSquare,
   Target,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import type { BiomechanicsEvaluation, Handedness, StrokeType } from '../types';
+import type {
+  BiomechanicsEvaluation,
+  CoachId,
+  Handedness,
+  MultiAgentAnalysisResponse,
+  StrokeType,
+} from '../types';
 import { getStandaloneUrl } from '../lib/firebase';
+import { CoachCouncilPanel } from './CoachCouncilPanel';
 
 interface RatingPanelProps {
   evaluation: BiomechanicsEvaluation;
+  multiAgent: MultiAgentAnalysisResponse | null;
+  isCouncilRunning: boolean;
+  councilError: string | null;
+  activeCoachFilter: 'consensus' | Exclude<CoachId, 'mouratoglou'>;
+  onSelectCoachFilter: (filter: 'consensus' | Exclude<CoachId, 'mouratoglou'>) => void;
+  onJumpToTime: (timeSec: number) => void;
+  onRerunDebate: () => void;
   strokeType: StrokeType;
   handedness: Handedness;
   playerName: string;
@@ -40,6 +55,13 @@ function statusLabel(status: 'optimal' | 'developing' | 'needs_work'): string {
 
 export const RatingPanel: React.FC<RatingPanelProps> = ({
   evaluation,
+  multiAgent,
+  isCouncilRunning,
+  councilError,
+  activeCoachFilter,
+  onSelectCoachFilter,
+  onJumpToTime,
+  onRerunDebate,
   strokeType,
   handedness,
   playerName,
@@ -51,7 +73,7 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
   isSaving,
   saveFeedback,
 }) => {
-  const [activeTab, setActiveTab] = useState<'pillars' | 'diagnosis'>('pillars');
+  const [activeTab, setActiveTab] = useState<'council' | 'pillars' | 'diagnosis'>('council');
 
   const score = evaluation.overallRating;
   const radius = 50;
@@ -60,55 +82,94 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
   const ringColor = scoreColor(score);
 
   const strokeTitle =
-    strokeType.charAt(0).toUpperCase() + strokeType.slice(1) +
+    strokeType.charAt(0).toUpperCase() +
+    strokeType.slice(1) +
     ` · ${handedness === 'right' ? 'Right-Handed' : 'Left-Handed'}`;
 
   return (
-    <aside className="rating-column" aria-label="Biomechanical Rating and Coaching Report">
-      {/* Hero Rating Out of 10 Card */}
-      <div className="score-hero">
-        <div className="score-gauge-wrap" aria-label={`Overall rating ${score.toFixed(1)} out of 10`}>
-          <svg viewBox="0 0 124 124" className="score-gauge-svg">
-            <circle cx="62" cy="62" r={radius} className="gauge-track" />
-            <circle
-              cx="62"
-              cy="62"
-              r={radius}
-              className="gauge-progress"
-              style={{
-                stroke: ringColor,
-                strokeDasharray: circumference,
-                strokeDashoffset: dashOffset,
-              }}
-            />
-          </svg>
-          <div className="score-gauge-value">
-            <span className="score-number" style={{ color: ringColor }}>
-              {score > 0 ? score.toFixed(1) : '—'}
-            </span>
-            <span className="score-denom">/ 10</span>
+    <aside className="rating-column" aria-label="Biomechanical Rating and Multi-Coach Verdict">
+      {/* Hero Rating Out of 10 Card — Patrick Mouratoglou Final Consensus */}
+      <div className="score-hero-wrap">
+        <div className="score-hero">
+          <div className="score-gauge-wrap" aria-label={`Overall rating ${score.toFixed(1)} out of 10`}>
+            <svg viewBox="0 0 124 124" className="score-gauge-svg">
+              <circle cx="62" cy="62" r={radius} className="gauge-track" />
+              <circle
+                cx="62"
+                cy="62"
+                r={radius}
+                className="gauge-progress"
+                style={{
+                  stroke: ringColor,
+                  strokeDasharray: circumference,
+                  strokeDashoffset: dashOffset,
+                }}
+              />
+            </svg>
+            <div className="score-gauge-value">
+              <span className="score-number" style={{ color: ringColor }}>
+                {score > 0 ? score.toFixed(1) : '—'}
+              </span>
+              <span className="score-denom">/ 10</span>
+            </div>
+          </div>
+
+          <div className="score-meta">
+            <div className="score-eyebrow">
+              <Award size={14} />
+              <span>
+                {multiAgent ? 'Mouratoglou Final Verdict · ' : ''}
+                {strokeTitle}
+              </span>
+            </div>
+            <h2 className="score-tier">{evaluation.ratingTier}</h2>
+            <p className="score-summary">{evaluation.summary}</p>
+            {evaluation.keyMetrics.framesAnalyzed > 0 && (
+              <div className="score-stats-row">
+                <span>{evaluation.keyMetrics.framesAnalyzed} refined frames</span>
+                <span aria-hidden="true">·</span>
+                <span>{Math.round(evaluation.confidence * 100)}% tracking lock</span>
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="score-meta">
-          <div className="score-eyebrow">
-            <Award size={14} />
-            <span>{strokeTitle}</span>
+        {/* Compact 4-Coach Individual Score Strip */}
+        {multiAgent && (
+          <div className="hero-council-strip" aria-label="Individual specialist coach scores">
+            {multiAgent.agents.map((coach) => (
+              <button
+                key={coach.id}
+                type="button"
+                className={`hero-coach-pill ${activeCoachFilter === coach.id ? 'is-active' : ''}`}
+                onClick={() => {
+                  setActiveTab('council');
+                  onSelectCoachFilter(activeCoachFilter === coach.id ? 'consensus' : coach.id);
+                }}
+                title={`${coach.name}: ${coach.rating.toFixed(1)}/10 — Click to isolate overlay vectors`}
+              >
+                <span className="coach-dot-pip" style={{ backgroundColor: coach.accent }} />
+                <span className="hero-coach-name">{coach.name.split(' ').slice(-1)[0]}</span>
+                <strong style={{ color: coach.accent }}>{coach.rating.toFixed(1)}</strong>
+              </button>
+            ))}
           </div>
-          <h2 className="score-tier">{evaluation.ratingTier}</h2>
-          <p className="score-summary">{evaluation.summary}</p>
-          {evaluation.keyMetrics.framesAnalyzed > 0 && (
-            <div className="score-stats-row">
-              <span>{evaluation.keyMetrics.framesAnalyzed} frames tracked</span>
-              <span aria-hidden="true">·</span>
-              <span>{Math.round(evaluation.confidence * 100)}% tracking lock</span>
-            </div>
-          )}
-        </div>
+        )}
       </div>
 
-      {/* Sub-navigation: Biomechanical Pillars vs Pro Coach Diagnosis */}
-      <div className="panel-tabs" role="tablist">
+      {/* 3-Tab Navigation: 5-Coach Debate | 6-Pillar Breakdown | Diagnosis & Drills */}
+      <div className="panel-tabs tabs-three" role="tablist">
+        <button
+          id="tab-council"
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'council'}
+          className={`panel-tab ${activeTab === 'council' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('council')}
+        >
+          <MessageSquare size={14} />
+          <span>5-Coach Debate</span>
+        </button>
         <button
           id="tab-pillars"
           type="button"
@@ -118,7 +179,7 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
           onClick={() => setActiveTab('pillars')}
         >
           <Target size={14} />
-          <span>6-Pillar Breakdown</span>
+          <span>6 Pillars</span>
         </button>
         <button
           id="tab-diagnosis"
@@ -129,12 +190,22 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
           onClick={() => setActiveTab('diagnosis')}
         >
           <ClipboardList size={14} />
-          <span>Coach Diagnosis &amp; Drills</span>
+          <span>Drills</span>
         </button>
       </div>
 
       {/* Tab Body */}
-      {activeTab === 'pillars' ? (
+      {activeTab === 'council' ? (
+        <CoachCouncilPanel
+          analysis={multiAgent}
+          isLoading={isCouncilRunning}
+          error={councilError}
+          activeCoachFilter={activeCoachFilter}
+          onSelectCoachFilter={onSelectCoachFilter}
+          onJumpToTime={onJumpToTime}
+          onRerunDebate={onRerunDebate}
+        />
+      ) : activeTab === 'pillars' ? (
         <div className="pillars-list">
           {evaluation.pillarScores.map((pillar) => {
             const pColor = scoreColor(pillar.score);
@@ -161,7 +232,9 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
                   />
                 </div>
                 <div className="pillar-metrics">
-                  <span>Measured: <strong>{pillar.measured}</strong></span>
+                  <span>
+                    Measured: <strong>{pillar.measured}</strong>
+                  </span>
                   <span>Pro Target: {pillar.benchmark}</span>
                 </div>
                 <p className="pillar-detail">{pillar.detail}</p>

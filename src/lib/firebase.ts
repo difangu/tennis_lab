@@ -191,6 +191,14 @@ function sanitizeReportPayload(uid: string, payload: CoachingReportPayload) {
     coachNotes: sanitizeString(payload.coachNotes, 2000, ''),
     customAnnotationsCount: Math.max(0, Math.round(payload.customAnnotationsCount)),
     durationSec: Math.max(0, Number(payload.durationSec.toFixed(2))),
+    orchestratorSummary: sanitizeString(payload.orchestratorSummary, 600, ''),
+    councilRatings: {
+      alcaraz: Math.max(0, Math.min(10, Number(payload.councilRatings.alcaraz.toFixed(1)))),
+      federer: Math.max(0, Math.min(10, Number(payload.councilRatings.federer.toFixed(1)))),
+      nadal: Math.max(0, Math.min(10, Number(payload.councilRatings.nadal.toFixed(1)))),
+      ferrero: Math.max(0, Math.min(10, Number(payload.councilRatings.ferrero.toFixed(1)))),
+      mouratoglou: Math.max(0, Math.min(10, Number(payload.councilRatings.mouratoglou.toFixed(1)))),
+    },
   };
 }
 
@@ -206,6 +214,7 @@ export function subscribeCoachingReports(
       const items: CoachingReportRecord[] = snap.docs
         .map((d) => {
           const data = d.data();
+          const fallbackRating = Number(data.overallRating ?? 0);
           return {
             id: d.id,
             ownerId: String(data.ownerId ?? uid),
@@ -213,7 +222,7 @@ export function subscribeCoachingReports(
             clipName: String(data.clipName ?? 'Tennis Clip'),
             strokeType: data.strokeType ?? 'forehand',
             handedness: data.handedness ?? 'right',
-            overallRating: Number(data.overallRating ?? 0),
+            overallRating: fallbackRating,
             ratingTier: String(data.ratingTier ?? ''),
             pillarScores: Array.isArray(data.pillarScores) ? data.pillarScores : [],
             keyMetrics: data.keyMetrics ?? {
@@ -232,6 +241,14 @@ export function subscribeCoachingReports(
             coachNotes: String(data.coachNotes ?? ''),
             customAnnotationsCount: Number(data.customAnnotationsCount ?? 0),
             durationSec: Number(data.durationSec ?? 0),
+            orchestratorSummary: String(data.orchestratorSummary ?? ''),
+            councilRatings: data.councilRatings ?? {
+              alcaraz: fallbackRating,
+              federer: fallbackRating,
+              nadal: fallbackRating,
+              ferrero: fallbackRating,
+              mouratoglou: fallbackRating,
+            },
             createdAtMs: toMillis(data.createdAt),
             updatedAtMs: toMillis(data.updatedAt),
           } as CoachingReportRecord;

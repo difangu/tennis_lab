@@ -107,6 +107,119 @@ export interface CustomAngle {
   color: string;
 }
 
+export type CoachId = 'alcaraz' | 'federer' | 'nadal' | 'ferrero' | 'mouratoglou';
+
+export interface AgentOverlayLine {
+  id: string;
+  coachId: Exclude<CoachId, 'mouratoglou'>;
+  coachName: string;
+  label: string;
+  phase: 'load' | 'impact' | 'finish';
+  timeSec: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  style: 'solid' | 'dashed';
+  rationale: string;
+}
+
+export interface AgentOverlayDot {
+  id: string;
+  coachId: Exclude<CoachId, 'mouratoglou'>;
+  coachName: string;
+  label: string;
+  phase: 'load' | 'impact' | 'finish';
+  timeSec: number;
+  x: number;
+  y: number;
+  color: string;
+  rationale: string;
+}
+
+export interface TrackingRefinementTelemetry {
+  rawFramesCount: number;
+  smoothedDotsCount: number;
+  occludedJointsRepaired: number;
+  boneConstraintsApplied: number;
+  racketVectorsCalibrated: number;
+  trackingConfidenceGain: number;
+  summary: string;
+}
+
+export interface SpecialistCoachReport {
+  id: Exclude<CoachId, 'mouratoglou'>;
+  name: string;
+  initials: string;
+  role: string;
+  accent: string;
+  rating: number;
+  priorityPillar: string;
+  priorityScore: number;
+  focusTimeSec: number;
+  dotLineAudit: string;
+  proposedDrill: string;
+  isLeadPriority: boolean;
+}
+
+export interface DebateEntry {
+  id: string;
+  round: 1 | 2 | 3;
+  speakerId: CoachId;
+  speakerName: string;
+  speakerInitials: string;
+  role: string;
+  accent: string;
+  rating: number | null;
+  replyTo: string | null;
+  focusTimeSec: number;
+  focusLabel: string;
+  message: string;
+  dotLineNote: string | null;
+}
+
+export interface CouncilRatingsMap {
+  alcaraz: number;
+  federer: number;
+  nadal: number;
+  ferrero: number;
+  mouratoglou: number;
+}
+
+export interface OrchestratorVerdict {
+  orchestratorName: string;
+  orchestratorTitle: string;
+  finalRating: number;
+  ratingTier: string;
+  leadSpecialistId: Exclude<CoachId, 'mouratoglou'>;
+  leadSpecialistName: string;
+  scoreSpread: number;
+  executiveSummary: string;
+  dotLineVerdict: string;
+  consensusDecisions: string[];
+  councilRatings: CouncilRatingsMap;
+}
+
+export interface MultiAgentAnalysisResponse {
+  ok: boolean;
+  clipName: string;
+  strokeType: StrokeType;
+  handedness: Handedness;
+  refinedFrames: FrameKinematics[];
+  trackingRefinement: TrackingRefinementTelemetry;
+  consensusOverlays: {
+    lines: AgentOverlayLine[];
+    dots: AgentOverlayDot[];
+    allProposedLines: AgentOverlayLine[];
+    allProposedDots: AgentOverlayDot[];
+  };
+  agents: SpecialistCoachReport[];
+  debateTranscript: DebateEntry[];
+  orchestratorVerdict: OrchestratorVerdict;
+  evaluation: BiomechanicsEvaluation;
+}
+
 export interface OverlayOptions {
   showSkeleton: boolean;
   showDots: boolean;
@@ -114,6 +227,7 @@ export interface OverlayOptions {
   showAngles: boolean;
   showRacketVector: boolean;
   showPhaseGuides: boolean;
+  showCoachVectors: boolean;
 }
 
 export interface CoachingReportPayload {
@@ -132,6 +246,8 @@ export interface CoachingReportPayload {
   coachNotes: string;
   customAnnotationsCount: number;
   durationSec: number;
+  orchestratorSummary: string;
+  councilRatings: CouncilRatingsMap;
 }
 
 export interface CoachingReportRecord extends CoachingReportPayload {

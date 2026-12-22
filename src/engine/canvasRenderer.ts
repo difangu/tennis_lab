@@ -1,4 +1,7 @@
 import type {
+  AgentOverlayDot,
+  AgentOverlayLine,
+  CoachId,
   CustomAngle,
   CustomDot,
   CustomLine,
@@ -22,6 +25,9 @@ interface RenderOverlayParams {
   currentTimeSec: number;
   draftLine?: { x1: number; y1: number; x2: number; y2: number } | null;
   draftAnglePts?: { x: number; y: number }[];
+  agentOverlayLines?: AgentOverlayLine[];
+  agentOverlayDots?: AgentOverlayDot[];
+  activeCoachFilter?: 'consensus' | Exclude<CoachId, 'mouratoglou'>;
 }
 
 const SEGMENT_COLORS = {
@@ -111,6 +117,9 @@ export function renderBiomechanicsOverlay({
   currentTimeSec,
   draftLine,
   draftAnglePts,
+  agentOverlayLines = [],
+  agentOverlayDots = [],
+  activeCoachFilter = 'consensus',
 }: RenderOverlayParams): void {
   const toPx = (x: number, y: number) => ({ x: x * width, y: y * height });
 
@@ -482,6 +491,118 @@ export function renderBiomechanicsOverlay({
       ctx.beginPath();
       ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
       ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 6. Multi-Agent Council Approved Coaching Vectors & Focus Dots
+  if (options.showCoachVectors && (agentOverlayLines.length > 0 || agentOverlayDots.length > 0)) {
+    const visibleLines =
+      activeCoachFilter === 'consensus'
+        ? agentOverlayLines
+        : agentOverlayLines.filter((l) => l.coachId === activeCoachFilter);
+    const visibleDots =
+      activeCoachFilter === 'consensus'
+        ? agentOverlayDots
+        : agentOverlayDots.filter((d) => d.coachId === activeCoachFilter);
+
+    ctx.save();
+    for (const line of visibleLines) {
+      const p1 = toPx(line.x1, line.y1);
+      const p2 = toPx(line.x2, line.y2);
+      const nearPhase = Math.abs(line.timeSec - currentTimeSec) < 0.35;
+      ctx.globalAlpha = nearPhase ? 0.96 : 0.44;
+
+      // Subtle dark contrast backing
+      ctx.strokeStyle = 'rgba(9, 13, 20, 0.78)';
+      ctx.lineWidth = nearPhase ? 5.2 : 3.4;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+
+      // Colored biomechanical vector line
+      ctx.strokeStyle = line.color;
+      ctx.lineWidth = nearPhase ? 2.6 : 1.7;
+      if (line.style === 'dashed') ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Endpoints
+      for (const ep of [p1, p2]) {
+        ctx.fillStyle = '#0B1017';
+        ctx.beginPath();
+        ctx.arc(ep.x, ep.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = line.color;
+        ctx.beginPath();
+        ctx.arc(ep.x, ep.y, 2.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Micro-pill label when close to the active stroke phase or filtered to a single coach
+      if (nearPhase || activeCoachFilter !== 'consensus') {
+        const mx = (p1.x + p2.x) / 2;
+        const my = (p1.y + p2.y) / 2 - 14;
+        ctx.font = '600 10.5px "JetBrains Mono", monospace';
+        const tw = ctx.measureText(line.label).width;
+        const bw = tw + 12;
+        const bh = 18;
+        ctx.fillStyle = 'rgba(10, 15, 22, 0.9)';
+        ctx.strokeStyle = line.color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(mx - bw / 2, my - bh / 2, bw, bh, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#F8FAFC';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(line.label, mx, my + 0.5);
+      }
+    }
+
+    for (const dot of visibleDots) {
+      const p = toPx(dot.x, dot.y);
+      const nearPhase = Math.abs(dot.timeSec - currentTimeSec) < 0.35;
+      ctx.globalAlpha = nearPhase ? 1 : 0.42;
+
+      // Target reticle outer ring
+      ctx.strokeStyle = dot.color;
+      ctx.lineWidth = nearPhase ? 2 : 1.3;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, nearPhase ? 11 : 7.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Inner dot
+      ctx.fillStyle = '#0B1017';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = dot.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (nearPhase || activeCoachFilter !== 'consensus') {
+        ctx.font = '600 10.5px "Inter", sans-serif';
+        const tw = ctx.measureText(dot.label).width;
+        const rx = p.x + 14;
+        const ry = p.y - 9;
+        ctx.fillStyle = 'rgba(10, 15, 22, 0.88)';
+        ctx.beginPath();
+        ctx.roundRect(rx - 4, ry - 1, tw + 8, 17, 4);
+        ctx.fill();
+        ctx.fillStyle = dot.color;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(dot.label, rx, ry + 2);
+      }
     }
     ctx.restore();
   }

@@ -10,21 +10,23 @@ rules_version = '2';
 //   overallRating: number (required, immutable, 0..10)
 //   ratingTier: string (required, immutable, size 1..80)
 //   pillarScores: list<map> (required, immutable, max 6 validated pillar maps)
-//   keyMetrics: map (required, immutable, exact 8 bounded numeric kinematic fields)
+//   keyMetrics: map (required, immutable, exact 8 bounded numeric kinematic fields, framesAnalyzed int)
 //   strengths: list<string> (required, immutable, max 6 items, each <= 260 chars)
 //   corrections: list<string> (required, immutable, max 6 items, each <= 260 chars)
 //   drills: list<string> (required, immutable, max 6 items, each <= 260 chars)
 //   coachNotes: string (required, mutable by owner, size 0..2000)
-//   customAnnotationsCount: number (required, immutable, 0..500)
+//   customAnnotationsCount: int (required, immutable, 0..500)
 //   durationSec: number (required, immutable, 0..3600)
+//   orchestratorSummary: string (required on create, immutable, optional on legacy docs during update, size 0..600)
+//   councilRatings: map (required on create, immutable, optional on legacy docs during update, exact 5 bounded 0..10 coach scores)
 //   createdAt: timestamp (required, immutable, == request.time on create)
 //   updatedAt: timestamp (required, == request.time on create and update)
 //
 // Access Matrix:
 // Collection coachingReports ->
 //   get/list: owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid);
-//   create: authenticated owner (request.resource.data.ownerId == request.auth.uid, full schema & timestamp checks);
-//   update: owner only -> mutable fields strictly limited to ['playerName', 'coachNotes', 'updatedAt'];
+//   create: authenticated owner (request.resource.data.ownerId == request.auth.uid, all 19 fields & timestamp checks);
+//   update: owner only -> mutable fields strictly limited to ['playerName', 'coachNotes', 'updatedAt'] (supports legacy 17-field docs);
 //   delete: owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid).
 // All other paths: denied by default.
 
@@ -114,10 +116,21 @@ service cloud.firestore {
         && m.peakWristSpeed is number && m.peakWristSpeed >= 0 && m.peakWristSpeed <= 100
         && m.headStability is number && m.headStability >= 0 && m.headStability <= 100
         && m.stanceRatio is number && m.stanceRatio >= 0 && m.stanceRatio <= 10
-        && m.framesAnalyzed is number && m.framesAnalyzed >= 0 && m.framesAnalyzed <= 10000;
+        && m.framesAnalyzed is int && m.framesAnalyzed >= 0 && m.framesAnalyzed <= 10000;
     }
 
-    function isValidCoachingReport(data) {
+    function isValidCouncilRatings(c) {
+      return c is map
+        && c.keys().hasAll(['alcaraz', 'federer', 'nadal', 'ferrero', 'mouratoglou'])
+        && c.keys().hasOnly(['alcaraz', 'federer', 'nadal', 'ferrero', 'mouratoglou'])
+        && c.alcaraz is number && c.alcaraz >= 0 && c.alcaraz <= 10
+        && c.federer is number && c.federer >= 0 && c.federer <= 10
+        && c.nadal is number && c.nadal >= 0 && c.nadal <= 10
+        && c.ferrero is number && c.ferrero >= 0 && c.ferrero <= 10
+        && c.mouratoglou is number && c.mouratoglou >= 0 && c.mouratoglou <= 10;
+    }
+
+    function isValidCoachingReportBase(data) {
       return data.keys().hasAll([
           'ownerId',
           'playerName',
@@ -153,6 +166,8 @@ service cloud.firestore {
           'coachNotes',
           'customAnnotationsCount',
           'durationSec',
+          'orchestratorSummary',
+          'councilRatings',
           'createdAt',
           'updatedAt'
         ])
@@ -169,10 +184,17 @@ service cloud.firestore {
         && isValidStringList6(data.corrections, 260)
         && isValidStringList6(data.drills, 260)
         && data.coachNotes is string && data.coachNotes.size() <= 2000
-        && data.customAnnotationsCount is number && data.customAnnotationsCount >= 0 && data.customAnnotationsCount <= 500
+        && data.customAnnotationsCount is int && data.customAnnotationsCount >= 0 && data.customAnnotationsCount <= 500
         && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 3600
+        && (!('orchestratorSummary' in data) || (data.orchestratorSummary is string && data.orchestratorSummary.size() <= 600))
+        && (!('councilRatings' in data) || isValidCouncilRatings(data.councilRatings))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidCoachingReportCreate(data) {
+      return isValidCoachingReportBase(data)
+        && data.keys().hasAll(['orchestratorSummary', 'councilRatings']);
     }
 
     match /coachingReports/{reportId} {
@@ -182,10 +204,10 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
-        && isValidCoachingReport(request.resource.data);
+        && isValidCoachingReportCreate(request.resource.data);
 
       allow update: if isDocOwner()
-        && isValidCoachingReport(request.resource.data)
+        && isValidCoachingReportBase(request.resource.data)
         && areImmutableFieldsUnchanged([
           'ownerId',
           'clipName',
@@ -200,6 +222,8 @@ service cloud.firestore {
           'drills',
           'customAnnotationsCount',
           'durationSec',
+          'orchestratorSummary',
+          'councilRatings',
           'createdAt'
         ])
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
