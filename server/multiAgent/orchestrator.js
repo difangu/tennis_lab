@@ -271,6 +271,68 @@ export function runMultiAgentCoachingCouncil({
     },
   ];
 
+  // Build concise, clip-specific move insights keyed to this clip's exact Load, Impact, and Finish frames
+  const loadPillar = arbitratedPillars[0];
+  const coilPillar = arbitratedPillars[1];
+  const elbowPillar = arbitratedPillars[2];
+  const whipPillar = arbitratedPillars[3];
+  const headPillar = arbitratedPillars[4];
+  const basePillar = arbitratedPillars[5];
+
+  const moveInsights = [
+    {
+      phaseId: 'load',
+      label: bio.phases[0]?.label ?? 'Load',
+      timeSec: bio.loadFrame.timeSec,
+      score: Number(((loadPillar.score + coilPillar.score) / 2).toFixed(1)),
+      leadCoach: 'Rafael Nadal',
+      metricLine: `Knee ${Math.round(bio.keyMetrics.minKneeAngle)}° · ${
+        safeStroke === 'serve'
+          ? `Tilt ${Math.round(bio.keyMetrics.maxShoulderTilt)}°`
+          : `Coil ${Math.round(bio.keyMetrics.hipShoulderSep)}°`
+      }`,
+      cue:
+        bio.keyMetrics.minKneeAngle > 144
+          ? `Knees stay too upright (${Math.round(bio.keyMetrics.minKneeAngle)}°) — sit deeper before uncoiling.`
+          : safeStroke !== 'serve' && bio.keyMetrics.hipShoulderSep < 22
+            ? `Minimal torso coil (${Math.round(bio.keyMetrics.hipShoulderSep)}°) — turn shoulders past hips.`
+            : `Strong ${Math.round(bio.keyMetrics.minKneeAngle)}° load storing elastic ground force.`,
+      fix: nadal.proposedDrill,
+    },
+    {
+      phaseId: 'impact',
+      label: bio.phases[1]?.label ?? 'Impact',
+      timeSec: bio.impactFrame.timeSec,
+      score: Number(((elbowPillar.score + whipPillar.score + headPillar.score) / 3).toFixed(1)),
+      leadCoach: elbowPillar.score <= whipPillar.score ? 'Roger Federer' : 'Carlos Alcaraz',
+      metricLine: `Elbow ${Math.round(bio.keyMetrics.contactElbowAngle)}° · Whip ${bio.keyMetrics.peakWristSpeed.toFixed(1)} u/s · Head ${Math.round(bio.keyMetrics.headStability)}%`,
+      cue:
+        bio.keyMetrics.contactElbowAngle < (safeStroke === 'serve' ? 142 : 120)
+          ? `Jammed ${Math.round(bio.keyMetrics.contactElbowAngle)}° elbow at contact — create wider spacing.`
+          : bio.keyMetrics.peakWristSpeed < 4.2 && safeStroke !== 'volley'
+            ? `Low acceleration (${bio.keyMetrics.peakWristSpeed.toFixed(1)} u/s) — relax grip for wrist lag.`
+            : bio.keyMetrics.headStability < 75
+              ? `Head shifts (${Math.round(bio.keyMetrics.headStability)}%) — keep eyes locked on contact.`
+              : `Clean ${Math.round(bio.keyMetrics.contactElbowAngle)}° lever with ${bio.keyMetrics.peakWristSpeed.toFixed(1)} u/s whip.`,
+      fix: elbowPillar.score <= whipPillar.score ? federer.proposedDrill : alcaraz.proposedDrill,
+    },
+    {
+      phaseId: 'finish',
+      label: bio.phases[2]?.label ?? 'Finish',
+      timeSec: bio.finishFrame.timeSec,
+      score: Number(((basePillar.score + headPillar.score) / 2).toFixed(1)),
+      leadCoach: 'Juan Carlos Ferrero',
+      metricLine: `Base ${bio.keyMetrics.stanceRatio.toFixed(2)}x · Spine ${Math.round(bio.avgTrunkLean)}°`,
+      cue:
+        bio.avgTrunkLean > 21
+          ? `Torso tips ${Math.round(bio.avgTrunkLean)}° off-axis — finish taller for quicker recovery.`
+          : bio.keyMetrics.stanceRatio < 1.24
+            ? `Narrow ${bio.keyMetrics.stanceRatio.toFixed(2)}x stance — widen base to absorb rotation.`
+            : `Balanced ${Math.round(bio.avgTrunkLean)}° spine over a grounded ${bio.keyMetrics.stanceRatio.toFixed(2)}x base.`,
+      fix: ferrero.proposedDrill,
+    },
+  ];
+
   return {
     ok: true,
     clipName,
@@ -284,6 +346,7 @@ export function runMultiAgentCoachingCouncil({
       allProposedLines,
       allProposedDots,
     },
+    moveInsights,
     agents: assessments.map((a) => ({
       id: a.id,
       name: a.name,
@@ -302,7 +365,7 @@ export function runMultiAgentCoachingCouncil({
     debateTranscript,
     orchestratorVerdict: {
       orchestratorName: 'Patrick Mouratoglou',
-      orchestratorTitle: 'Leading Orchestrator Coach',
+      orchestratorTitle: 'Head Orchestrator',
       finalRating,
       ratingTier,
       leadSpecialistId: leadCoach.id,
@@ -311,9 +374,9 @@ export function runMultiAgentCoachingCouncil({
       executiveSummary,
       dotLineVerdict,
       consensusDecisions: [
-        `Arbitrated all 6 pillars across 4 coach cards — widest debate on ${mostContestedPillar.label} (final ${mostContestedPillar.score.toFixed(1)}/10).`,
-        `Priority #1 assigned to ${leadCoach.name} (${topFixPillar.label}: ${topFixPillar.score.toFixed(1)}/10 · ${topFixPillar.measured}).`,
-        `Final overall movement rating set to ${finalRating.toFixed(1)}/10 from 4-coach panel range ${minCoachScore.toFixed(1)}–${maxCoachScore.toFixed(1)}/10.`,
+        `Priority #1 (${leadCoach.name}): ${topFixPillar.label} (${topFixPillar.score.toFixed(1)}/10).`,
+        `Widest split: ${mostContestedPillar.label} → ${mostContestedPillar.score.toFixed(1)}/10.`,
+        `Final score: ${finalRating.toFixed(1)}/10 (panel ${minCoachScore.toFixed(1)}–${maxCoachScore.toFixed(1)}).`,
       ],
       councilRatings: {
         alcaraz: alcaraz.rating,

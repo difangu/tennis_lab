@@ -1,10 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
-  Award,
   BookmarkCheck,
-  CheckCircle2,
-  ClipboardList,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
   MessageSquare,
   Target,
@@ -13,11 +11,12 @@ import type { User } from 'firebase/auth';
 import type {
   BiomechanicsEvaluation,
   CoachId,
-  Handedness,
+  FrameKinematics,
+  MoveInsight,
   MultiAgentAnalysisResponse,
-  StrokeType,
 } from '../types';
 import { getStandaloneUrl } from '../lib/firebase';
+import { PRO_COACH_META, type ProCoachId, type ProGhostSample } from '../engine/proGhostModels';
 import { CoachCouncilPanel } from './CoachCouncilPanel';
 
 interface RatingPanelProps {
@@ -27,10 +26,16 @@ interface RatingPanelProps {
   councilError: string | null;
   activeCoachFilter: 'consensus' | Exclude<CoachId, 'mouratoglou'>;
   onSelectCoachFilter: (filter: 'consensus' | Exclude<CoachId, 'mouratoglou'>) => void;
+  ghostCoach: ProCoachId | null;
+  onSelectGhostCoach: (coach: ProCoachId | null) => void;
+  activeGhostFrame: ProGhostSample | null;
+  currentFrame: FrameKinematics | null;
+  currentTimeSec: number;
+  isPlaying: boolean;
+  selectedMovePhase: 'load' | 'impact' | 'finish' | null;
+  onSelectMovePhase: (phase: 'load' | 'impact' | 'finish', timeSec: number) => void;
   onJumpToTime: (timeSec: number) => void;
   onRerunDebate: () => void;
-  strokeType: StrokeType;
-  handedness: Handedness;
   playerName: string;
   onPlayerNameChange: (v: string) => void;
   coachNotes: string;
@@ -41,16 +46,45 @@ interface RatingPanelProps {
   saveFeedback: { type: 'success' | 'error'; message: string; showStandaloneLink?: boolean } | null;
 }
 
+const SHORT_PILLAR_NAMES: Record<string, string> = {
+  kneeLoad: 'Leg Load',
+  kneeDrive: 'Trophy Load',
+  kneeFlex: 'Split Step',
+  kineticCoil: 'X-Factor Coil',
+  shoulderTilt: 'Shoulder Tilt',
+  armStructure: 'Contact Plane',
+  armLeverage: 'Arm Leverage',
+  trophyElbow: 'Trophy Elbow',
+  punchControl: 'Punch Control',
+  swingPath: 'Swing Whip',
+  whipVelocity: 'Whip Speed',
+  trunkTransfer: 'Weight Transfer',
+  headPosture: 'Head & Spine',
+  postureBalance: 'Head & Balance',
+  headLock: 'Head Lock',
+  contactReach: 'Contact Reach',
+  baseBalance: 'Stance Base',
+  stanceBase: 'Stance Base',
+};
+
 function scoreColor(score: number): string {
   if (score >= 7.8) return '#D4F032';
   if (score >= 6.0) return '#38BDF8';
   return '#EA6A3D';
 }
 
-function statusLabel(status: 'optimal' | 'developing' | 'needs_work'): string {
-  if (status === 'optimal') return 'Optimal';
-  if (status === 'developing') return 'Refinable';
-  return 'Priority Fix';
+function shortTier(score: number): string {
+  if (score >= 9.0) return 'Tour-Caliber';
+  if (score >= 8.0) return 'Competitive';
+  if (score >= 7.0) return 'Strong Club';
+  if (score >= 5.6) return 'Intermediate';
+  return 'Developing';
+}
+
+function pillarPhase(idx: number): 'load' | 'impact' | 'finish' {
+  if (idx <= 1) return 'load';
+  if (idx <= 4) return 'impact';
+  return 'finish';
 }
 
 export const RatingPanel: React.FC<RatingPanelProps> = ({
@@ -60,10 +94,16 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
   councilError,
   activeCoachFilter,
   onSelectCoachFilter,
+  ghostCoach,
+  onSelectGhostCoach,
+  activeGhostFrame,
+  currentFrame,
+  currentTimeSec,
+  isPlaying,
+  selectedMovePhase,
+  onSelectMovePhase,
   onJumpToTime,
   onRerunDebate,
-  strokeType,
-  handedness,
   playerName,
   onPlayerNameChange,
   coachNotes,
@@ -73,30 +113,82 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
   isSaving,
   saveFeedback,
 }) => {
-  const [activeTab, setActiveTab] = useState<'council' | 'pillars' | 'diagnosis'>('council');
+  const [expandedPillarKey, setExpandedPillarKey] = useState<string | null>(null);
+  const [showDrill, setShowDrill] = useState(false);
+  const [debateOpen, setDebateOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
 
   const score = evaluation.overallRating;
-  const radius = 50;
+  const radius = 40;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - Math.max(0, Math.min(10, score)) / 10);
   const ringColor = scoreColor(score);
 
-  const strokeTitle =
-    strokeType.charAt(0).toUpperCase() +
-    strokeType.slice(1) +
-    ` · ${handedness === 'right' ? 'Right-Handed' : 'Left-Handed'}`;
+  const moveInsights: MoveInsight[] = useMemo(() => {
+    if (multiAgent?.moveInsights && multiAgent.moveInsights.length > 0) {
+      return multiAgent.moveInsights;
+    }
+    // Lightweight fallback while council finishes (<50ms)
+    return evaluation.phases.map((ph) => ({
+      phaseId: ph.id as 'load' | 'impact' | 'finish',
+      label: ph.label,
+      timeSec: ph.timeSec,
+      score,
+      leadCoach: 'Mouratoglou',
+      metricLine: `${ph.timeSec.toFixed(2)}s`,
+      cue: evaluation.summary,
+      fix: evaluation.drills[0] ?? '',
+    }));
+  }, [multiAgent, evaluation, score]);
+
+  // Determine the move matching the current video moment ONLY when user paused or picked a move
+  const activeMove = useMemo<MoveInsight | null>(() => {
+    if (moveInsights.length === 0) return null;
+    if (selectedMovePhase) {
+      return moveInsights.find((m) => m.phaseId === selectedMovePhase) ?? moveInsights[0];
+    }
+    if (!isPlaying) {
+      let best = moveInsights[0];
+      let bestDiff = Math.abs(best.timeSec - currentTimeSec);
+      for (const m of moveInsights) {
+        const diff = Math.abs(m.timeSec - currentTimeSec);
+        if (diff < bestDiff) {
+          best = m;
+          bestDiff = diff;
+        }
+      }
+      return best;
+    }
+    return null;
+  }, [moveInsights, selectedMovePhase, isPlaying, currentTimeSec]);
+
+  const liveMinKnee = currentFrame
+    ? Math.min(currentFrame.angles.leftKnee, currentFrame.angles.rightKnee)
+    : null;
+
+  const handlePillarClick = (pillarKey: string, idx: number) => {
+    const nextOpen = expandedPillarKey === pillarKey ? null : pillarKey;
+    setExpandedPillarKey(nextOpen);
+    if (nextOpen) {
+      const targetPhase = pillarPhase(idx);
+      const phaseObj = evaluation.phases.find((p) => p.id === targetPhase);
+      if (phaseObj) {
+        onSelectMovePhase(targetPhase, phaseObj.timeSec);
+      }
+    }
+  };
 
   return (
-    <aside className="rating-column" aria-label="Biomechanical Rating and Multi-Coach Verdict">
-      {/* Hero Rating Out of 10 Card — Patrick Mouratoglou Final Consensus */}
-      <div className="score-hero-wrap">
-        <div className="score-hero">
-          <div className="score-gauge-wrap" aria-label={`Overall rating ${score.toFixed(1)} out of 10`}>
-            <svg viewBox="0 0 124 124" className="score-gauge-svg">
-              <circle cx="62" cy="62" r={radius} className="gauge-track" />
+    <aside className="rating-column minimal-rating" aria-label="Score and Move Inspector">
+      {/* Compact Score Hero (Score + Short Tier + 4 Coach Chips) */}
+      <div className="score-hero-wrap compact-hero">
+        <div className="score-hero-inline">
+          <div className="score-gauge-sm" aria-label={`Rating ${score.toFixed(1)} out of 10`}>
+            <svg viewBox="0 0 96 96" className="score-gauge-svg">
+              <circle cx="48" cy="48" r={radius} className="gauge-track" />
               <circle
-                cx="62"
-                cy="62"
+                cx="48"
+                cy="48"
                 r={radius}
                 className="gauge-progress"
                 style={{
@@ -107,131 +199,142 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
               />
             </svg>
             <div className="score-gauge-value">
-              <span className="score-number" style={{ color: ringColor }}>
+              <span className="score-number-sm" style={{ color: ringColor }}>
                 {score > 0 ? score.toFixed(1) : '—'}
               </span>
-              <span className="score-denom">/ 10</span>
+              <span className="score-denom-sm">/10</span>
             </div>
           </div>
 
-          <div className="score-meta">
-            <div className="score-eyebrow">
-              <Award size={14} />
-              <span>
-                {multiAgent ? 'Mouratoglou Final Verdict · ' : ''}
-                {strokeTitle}
+          <div className="score-meta-compact">
+            <span className="score-eyebrow-sm">Mouratoglou Verdict</span>
+            <h2 className="score-tier-sm">{score > 0 ? shortTier(score) : 'Ready'}</h2>
+            {multiAgent && (
+              <span className="score-priority-sm">
+                Focus: <strong>{multiAgent.orchestratorVerdict.leadSpecialistName.split(' ').slice(-1)[0]}</strong>
               </span>
-            </div>
-            <h2 className="score-tier">{evaluation.ratingTier}</h2>
-            <p className="score-summary">{evaluation.summary}</p>
-            {evaluation.keyMetrics.framesAnalyzed > 0 && (
-              <div className="score-stats-row">
-                <span>{evaluation.keyMetrics.framesAnalyzed} refined frames</span>
-                <span aria-hidden="true">·</span>
-                <span>{Math.round(evaluation.confidence * 100)}% tracking lock</span>
-              </div>
             )}
           </div>
         </div>
 
-        {/* Compact 4-Coach Individual Score Strip */}
         {multiAgent && (
-          <div className="hero-council-strip" aria-label="Individual specialist coach scores">
-            {multiAgent.agents.map((coach) => (
-              <button
-                key={coach.id}
-                type="button"
-                className={`hero-coach-pill ${activeCoachFilter === coach.id ? 'is-active' : ''}`}
-                onClick={() => {
-                  setActiveTab('council');
-                  onSelectCoachFilter(activeCoachFilter === coach.id ? 'consensus' : coach.id);
-                }}
-                title={`${coach.name}: ${coach.rating.toFixed(1)}/10 — Click to isolate overlay vectors`}
-              >
-                <span className="coach-dot-pip" style={{ backgroundColor: coach.accent }} />
-                <span className="hero-coach-name">{coach.name.split(' ').slice(-1)[0]}</span>
-                <strong style={{ color: coach.accent }}>{coach.rating.toFixed(1)}</strong>
-              </button>
-            ))}
+          <div className="hero-council-strip" aria-label="Coach ratings">
+            {multiAgent.agents.map((coach) => {
+              const active = ghostCoach === coach.id;
+              return (
+                <button
+                  key={coach.id}
+                  type="button"
+                  className={`hero-coach-pill ${active ? 'is-active' : ''}`}
+                  style={{ borderColor: active ? coach.accent : undefined }}
+                  onClick={() => {
+                    onSelectGhostCoach(active ? null : coach.id);
+                    onSelectCoachFilter(active ? 'consensus' : coach.id);
+                  }}
+                  title={`Overlay ${coach.name} (${coach.rating.toFixed(1)}/10)`}
+                >
+                  <span className="coach-dot-pip" style={{ backgroundColor: coach.accent }} />
+                  <span className="hero-coach-name">{coach.name.split(' ').slice(-1)[0]}</span>
+                  <strong style={{ color: coach.accent }}>{coach.rating.toFixed(1)}</strong>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* 3-Tab Navigation: 5-Coach Debate | 6-Pillar Breakdown | Diagnosis & Drills */}
-      <div className="panel-tabs tabs-three" role="tablist">
-        <button
-          id="tab-council"
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'council'}
-          className={`panel-tab ${activeTab === 'council' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('council')}
-        >
-          <MessageSquare size={14} />
-          <span>5-Coach Debate</span>
-        </button>
-        <button
-          id="tab-pillars"
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'pillars'}
-          className={`panel-tab ${activeTab === 'pillars' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('pillars')}
-        >
-          <Target size={14} />
-          <span>6 Pillars</span>
-        </button>
-        <button
-          id="tab-diagnosis"
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'diagnosis'}
-          className={`panel-tab ${activeTab === 'diagnosis' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('diagnosis')}
-        >
-          <ClipboardList size={14} />
-          <span>Drills</span>
-        </button>
+      {/* Smart Move Spotlight — Quiet While Playing; Clip-Specific Breakdown On Demand */}
+      <div className="move-spotlight-card" aria-label="Inspect specific move">
+        <div className="move-tabs-row">
+          {moveInsights.map((m) => {
+            const isSelected = activeMove?.phaseId === m.phaseId;
+            return (
+              <button
+                key={m.phaseId}
+                type="button"
+                className={`move-pill-btn ${isSelected ? 'is-active' : ''}`}
+                onClick={() => {
+                  setShowDrill(false);
+                  onSelectMovePhase(m.phaseId, m.timeSec);
+                }}
+              >
+                <span>
+                  {m.phaseId === 'load' ? 'Load' : m.phaseId === 'impact' ? 'Impact' : 'Finish'}
+                </span>
+                <strong style={{ color: scoreColor(m.score) }}>{m.score.toFixed(1)}</strong>
+              </button>
+            );
+          })}
+        </div>
+
+        {activeMove ? (
+          <div className="move-detail-body">
+            <div className="move-detail-top">
+              <span className="move-metric-line">{activeMove.metricLine}</span>
+              <span className="move-time-tag">{activeMove.timeSec.toFixed(2)}s</span>
+            </div>
+
+            <p className="move-cue-text">{activeMove.cue}</p>
+
+            {activeGhostFrame && currentFrame && liveMinKnee !== null && (
+              <div className="move-ghost-delta">
+                <span>vs {PRO_COACH_META[activeGhostFrame.coachId].shortName}:</span>
+                <span>
+                  Elbow{' '}
+                  <strong>
+                    {Math.round(currentFrame.angles.domElbow - activeGhostFrame.angles.domElbow) >=
+                    0
+                      ? '+'
+                      : ''}
+                    {Math.round(currentFrame.angles.domElbow - activeGhostFrame.angles.domElbow)}°
+                  </strong>
+                </span>
+                <span>
+                  Knee{' '}
+                  <strong>
+                    {Math.round(liveMinKnee - activeGhostFrame.angles.minKnee) >= 0 ? '+' : ''}
+                    {Math.round(liveMinKnee - activeGhostFrame.angles.minKnee)}°
+                  </strong>
+                </span>
+              </div>
+            )}
+
+            {activeMove.fix && (
+              <div className="move-drill-wrap">
+                <button
+                  type="button"
+                  className="inline-expand-btn"
+                  onClick={() => setShowDrill((v) => !v)}
+                >
+                  <Target size={12} />
+                  <span>{showDrill ? 'Hide drill' : `Drill (${activeMove.leadCoach.split(' ').slice(-1)[0]})`}</span>
+                  {showDrill ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                </button>
+                {showDrill && <p className="move-drill-text">{activeMove.fix}</p>}
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="move-quiet-hint">Pause or pick a move to inspect this clip</p>
+        )}
       </div>
 
-      {/* Tab Body */}
-      {activeTab === 'council' ? (
-        <CoachCouncilPanel
-          analysis={multiAgent}
-          isLoading={isCouncilRunning}
-          error={councilError}
-          activeCoachFilter={activeCoachFilter}
-          onSelectCoachFilter={onSelectCoachFilter}
-          onJumpToTime={onJumpToTime}
-          onRerunDebate={onRerunDebate}
-        />
-      ) : activeTab === 'pillars' ? (
-        <div className="pillars-list">
-          {evaluation.pillarScores.map((pillar) => {
-            const pColor = scoreColor(pillar.score);
-            const delta = pillar.deltaFromBaseline ?? 0;
-            return (
-              <div key={pillar.key} className="pillar-row">
-                <div className="pillar-header">
-                  <span className="pillar-title">{pillar.label}</span>
-                  <div className="pillar-right">
-                    <span className={`pillar-badge status-${pillar.status}`}>
-                      {statusLabel(pillar.status)}
-                    </span>
-                    {Math.abs(delta) >= 0.1 && (
-                      <span
-                        className={`pillar-delta ${delta > 0 ? 'is-up' : 'is-down'}`}
-                        title={`Patrick Mouratoglou adjusted ${delta > 0 ? '+' : ''}${delta.toFixed(1)} from raw kinematic baseline (${pillar.baselineScore?.toFixed(1)})`}
-                      >
-                        {delta > 0 ? `+${delta.toFixed(1)}` : delta.toFixed(1)}
-                      </span>
-                    )}
-                    <strong className="pillar-score" style={{ color: pColor }}>
-                      {pillar.score.toFixed(1)}
-                    </strong>
-                  </div>
-                </div>
-                <div className="pillar-bar-track">
+      {/* Compact 6-Pillar Score Bars (Click Any Pillar to Jump & Reveal Coach Votes) */}
+      <div className="pillars-compact-card" aria-label="6 biomechanical pillars">
+        {evaluation.pillarScores.map((pillar, idx) => {
+          const pColor = scoreColor(pillar.score);
+          const isExpanded = expandedPillarKey === pillar.key;
+          const shortTitle = SHORT_PILLAR_NAMES[pillar.key] ?? pillar.label;
+          return (
+            <div key={pillar.key} className={`pillar-compact-row ${isExpanded ? 'is-open' : ''}`}>
+              <button
+                type="button"
+                className="pillar-compact-trigger"
+                onClick={() => handlePillarClick(pillar.key, idx)}
+                aria-expanded={isExpanded}
+              >
+                <span className="pillar-compact-name">{shortTitle}</span>
+                <div className="pillar-compact-bar">
                   <div
                     className="pillar-bar-fill"
                     style={{
@@ -240,165 +343,164 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
                     }}
                   />
                 </div>
-                <div className="pillar-metrics">
-                  <span>
-                    Measured: <strong>{pillar.measured}</strong>
-                  </span>
-                  <span>Pro Target: {pillar.benchmark}</span>
-                </div>
-                {pillar.coachVotes && (
-                  <div className="pillar-votes-row" aria-label={`Coach grades for ${pillar.label}`}>
-                    <span
-                      className={`pillar-vote-chip ${pillar.leadAuthority === 'Carlos Alcaraz' ? 'is-lead' : ''}`}
-                    >
-                      <i style={{ backgroundColor: '#D4F032' }} />
-                      Alcaraz <strong>{pillar.coachVotes.alcaraz.toFixed(1)}</strong>
+                <strong className="pillar-compact-val" style={{ color: pColor }}>
+                  {pillar.score.toFixed(1)}
+                </strong>
+                {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              </button>
+
+              {isExpanded && (
+                <div className="pillar-expand-body">
+                  <div className="pillar-metrics">
+                    <span>
+                      <strong>{pillar.measured}</strong>
                     </span>
-                    <span
-                      className={`pillar-vote-chip ${pillar.leadAuthority === 'Roger Federer' ? 'is-lead' : ''}`}
-                    >
-                      <i style={{ backgroundColor: '#38BDF8' }} />
-                      Federer <strong>{pillar.coachVotes.federer.toFixed(1)}</strong>
-                    </span>
-                    <span
-                      className={`pillar-vote-chip ${pillar.leadAuthority === 'Rafael Nadal' ? 'is-lead' : ''}`}
-                    >
-                      <i style={{ backgroundColor: '#EA6A3D' }} />
-                      Nadal <strong>{pillar.coachVotes.nadal.toFixed(1)}</strong>
-                    </span>
-                    <span
-                      className={`pillar-vote-chip ${pillar.leadAuthority === 'Juan Carlos Ferrero' ? 'is-lead' : ''}`}
-                    >
-                      <i style={{ backgroundColor: '#22C55E' }} />
-                      Ferrero <strong>{pillar.coachVotes.ferrero.toFixed(1)}</strong>
-                    </span>
+                    <span>Target: {pillar.benchmark}</span>
                   </div>
-                )}
-                <p className="pillar-detail">{pillar.detail}</p>
-                {pillar.verdictNote && (
-                  <p className="pillar-verdict-note">{pillar.verdictNote}</p>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="diagnosis-stack">
-          <div className="diagnosis-block">
-            <h3 className="diagnosis-heading heading-good">
-              <CheckCircle2 size={15} />
-              <span>Mechanical Strengths</span>
-            </h3>
-            <ul className="diagnosis-list">
-              {evaluation.strengths.map((item, idx) => (
-                <li key={idx}>{item}</li>
-              ))}
-            </ul>
-          </div>
+                  {pillar.coachVotes && (
+                    <div className="pillar-votes-row">
+                      <span className="pillar-vote-chip">
+                        <i style={{ backgroundColor: '#D4F032' }} />
+                        CA <strong>{pillar.coachVotes.alcaraz.toFixed(1)}</strong>
+                      </span>
+                      <span className="pillar-vote-chip">
+                        <i style={{ backgroundColor: '#38BDF8' }} />
+                        RF <strong>{pillar.coachVotes.federer.toFixed(1)}</strong>
+                      </span>
+                      <span className="pillar-vote-chip">
+                        <i style={{ backgroundColor: '#EA6A3D' }} />
+                        RN <strong>{pillar.coachVotes.nadal.toFixed(1)}</strong>
+                      </span>
+                      <span className="pillar-vote-chip">
+                        <i style={{ backgroundColor: '#22C55E' }} />
+                        JF <strong>{pillar.coachVotes.ferrero.toFixed(1)}</strong>
+                      </span>
+                    </div>
+                  )}
+                  {pillar.verdictNote && (
+                    <p className="pillar-verdict-note">{pillar.verdictNote}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
 
-          <div className="diagnosis-block">
-            <h3 className="diagnosis-heading heading-warn">
-              <AlertTriangle size={15} />
-              <span>Priority Corrections</span>
-            </h3>
-            <ul className="diagnosis-list">
-              {evaluation.corrections.map((item, idx) => (
-                <li key={idx}>{item}</li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="diagnosis-block">
-            <h3 className="diagnosis-heading heading-drill">
-              <Target size={15} />
-              <span>Prescribed On-Court Drills</span>
-            </h3>
-            <ul className="diagnosis-list">
-              {evaluation.drills.map((item, idx) => (
-                <li key={idx}>{item}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
-
-      {/* Save Coaching Assessment Form */}
-      <form
-        className="save-report-box"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void onSaveReport();
-        }}
-      >
-        <div className="save-box-header">
-          <h3>Save Player Assessment</h3>
-          <span className="save-hint">
-            {user ? `Signed in as ${user.displayName || user.email}` : 'Sign in with Google on save'}
-          </span>
-        </div>
-
-        <label className="field-label" htmlFor="player-name-input">
-          Player Name
-        </label>
-        <input
-          id="player-name-input"
-          type="text"
-          maxLength={80}
-          placeholder="e.g., Maya Lin — USTA 16s"
-          value={playerName}
-          onChange={(e) => onPlayerNameChange(e.target.value)}
-          className="text-input"
-        />
-
-        <label className="field-label" htmlFor="coach-notes-input">
-          Coach Notes &amp; Next Session Focus
-        </label>
-        <textarea
-          id="coach-notes-input"
-          rows={3}
-          maxLength={2000}
-          placeholder="Record cues for spacing, footwork rhythm, racket head drop, or match adjustments…"
-          value={coachNotes}
-          onChange={(e) => onCoachNotesChange(e.target.value)}
-          className="text-area"
-        />
-
-        {saveFeedback && (
-          <div
-            role="status"
-            className={`save-feedback ${saveFeedback.type === 'error' ? 'is-error' : 'is-success'}`}
-          >
-            <span>{saveFeedback.message}</span>
-            {saveFeedback.showStandaloneLink && (
-              <a
-                href={getStandaloneUrl()}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="standalone-signin-link"
-              >
-                <ExternalLink size={13} />
-                <span>Open in Browser to Sign In</span>
-              </a>
-            )}
-          </div>
-        )}
-
+      {/* On-Demand Accordion 1: 5-Coach Debate & Scorecard Matrix (Closed by Default!) */}
+      <div className="accordion-card">
         <button
-          id="btn-save-report"
-          type="submit"
-          className="btn-primary-save"
-          disabled={isSaving || evaluation.overallRating <= 0}
+          id="btn-toggle-debate"
+          type="button"
+          className="accordion-trigger"
+          onClick={() => setDebateOpen((v) => !v)}
+          aria-expanded={debateOpen}
         >
-          <BookmarkCheck size={16} />
-          <span>
-            {isSaving
-              ? 'Saving Assessment…'
-              : user
-                ? 'Save Coaching Report'
-                : 'Sign in with Google & Save Report'}
+          <span className="accordion-label">
+            <MessageSquare size={14} />
+            <span>Coach Debate</span>
+          </span>
+          <span className="accordion-right">
+            {isCouncilRunning ? 'Updating…' : '5 Coaches'}
+            {debateOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           </span>
         </button>
-      </form>
+
+        {debateOpen && (
+          <div className="accordion-body">
+            <CoachCouncilPanel
+              analysis={multiAgent}
+              isLoading={isCouncilRunning}
+              error={councilError}
+              activeCoachFilter={activeCoachFilter}
+              onSelectCoachFilter={(f) => {
+                onSelectCoachFilter(f);
+                if (f !== 'consensus') onSelectGhostCoach(f);
+              }}
+              onJumpToTime={onJumpToTime}
+              onRerunDebate={onRerunDebate}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* On-Demand Accordion 2: Save Report (Closed by Default!) */}
+      <div className="accordion-card">
+        <button
+          id="btn-toggle-save"
+          type="button"
+          className="accordion-trigger"
+          onClick={() => setSaveOpen((v) => !v)}
+          aria-expanded={saveOpen}
+        >
+          <span className="accordion-label">
+            <BookmarkCheck size={14} />
+            <span>Save Session</span>
+          </span>
+          <span className="accordion-right">
+            {saveOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          </span>
+        </button>
+
+        {saveOpen && (
+          <form
+            className="accordion-body save-compact-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void onSaveReport();
+            }}
+          >
+            <input
+              id="player-name-input"
+              type="text"
+              maxLength={80}
+              placeholder="Player name"
+              value={playerName}
+              onChange={(e) => onPlayerNameChange(e.target.value)}
+              className="text-input"
+              aria-label="Player name"
+            />
+            <textarea
+              id="coach-notes-input"
+              rows={2}
+              maxLength={2000}
+              placeholder="Notes (optional)"
+              value={coachNotes}
+              onChange={(e) => onCoachNotesChange(e.target.value)}
+              className="text-area"
+              aria-label="Coach notes"
+            />
+            {saveFeedback && (
+              <div
+                role="status"
+                className={`save-feedback ${saveFeedback.type === 'error' ? 'is-error' : 'is-success'}`}
+              >
+                <span>{saveFeedback.message}</span>
+                {saveFeedback.showStandaloneLink && (
+                  <a
+                    href={getStandaloneUrl()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="standalone-signin-link"
+                  >
+                    <ExternalLink size={12} />
+                    <span>Open in Browser to Sign In</span>
+                  </a>
+                )}
+              </div>
+            )}
+            <button
+              id="btn-save-report"
+              type="submit"
+              className="btn-primary-save"
+              disabled={isSaving || evaluation.overallRating <= 0}
+            >
+              <BookmarkCheck size={15} />
+              <span>{isSaving ? 'Saving…' : user ? 'Save Report' : 'Sign in with Google & Save'}</span>
+            </button>
+          </form>
+        )}
+      </div>
     </aside>
   );
 };

@@ -18,6 +18,7 @@ import type {
 import { computeFrameKinematics, evaluateClipBiomechanics } from './engine/biomechanics';
 import { DEMO_CLIPS, generateDemoTimeline } from './engine/demoClips';
 import { poseTracker, type TrackerStatus } from './engine/poseTracker';
+import type { ProCoachId, ProGhostSample } from './engine/proGhostModels';
 import { runBackendMultiAgentAnalysis } from './lib/multiAgentClient';
 import {
   deleteCoachingReport,
@@ -39,13 +40,14 @@ const STROKE_TYPES: { id: StrokeType; label: string }[] = [
   { id: 'volley', label: 'Volley' },
 ];
 
+const SPEED_CYCLE = [0.25, 0.5, 1.0];
+
 type AnnotationAction =
   | { kind: 'dot'; id: string }
   | { kind: 'line'; id: string }
   | { kind: 'angle'; id: string };
 
 export const App: React.FC = () => {
-  // Video & clip source state
   const [mode, setMode] = useState<'demo' | 'upload'>('demo');
   const [activeDemoId, setActiveDemoId] = useState<DemoClipMeta['id']>('pro-forehand');
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
@@ -58,7 +60,9 @@ export const App: React.FC = () => {
   const [durationSec, setDurationSec] = useState<number>(DEMO_CLIPS[0].durationSec);
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [playbackRate, setPlaybackRate] = useState<number>(0.5);
-  const [loop, setLoop] = useState<boolean>(true);
+  const [selectedMovePhase, setSelectedMovePhase] = useState<'load' | 'impact' | 'finish' | null>(
+    null
+  );
 
   // Tracked kinematics state
   const [uploadedFrames, setUploadedFrames] = useState<FrameKinematics[]>([]);
@@ -67,24 +71,26 @@ export const App: React.FC = () => {
   const [scanProgress, setScanProgress] = useState<number>(0);
   const [trackerStatus, setTrackerStatus] = useState<TrackerStatus>('idle');
 
-  // Multi-agent backend council state (Alcaraz, Federer, Nadal, Ferrero + Patrick Mouratoglou)
+  // Multi-agent backend council + Pro Ghost state
   const [multiAgent, setMultiAgent] = useState<MultiAgentAnalysisResponse | null>(null);
   const [isCouncilRunning, setIsCouncilRunning] = useState<boolean>(false);
   const [councilError, setCouncilError] = useState<string | null>(null);
   const [activeCoachFilter, setActiveCoachFilter] = useState<
     'consensus' | Exclude<CoachId, 'mouratoglou'>
   >('consensus');
+  const [ghostCoach, setGhostCoach] = useState<ProCoachId | null>('federer');
+  const [activeGhostFrame, setActiveGhostFrame] = useState<ProGhostSample | null>(null);
   const [debateTrigger, setDebateTrigger] = useState<number>(0);
 
-  // Overlay & manual annotation state
+  // Clean, uncluttered default canvas layers (secondary boxes off until user enables in Tools!)
   const [overlayOptions, setOverlayOptions] = useState<OverlayOptions>({
     showSkeleton: true,
     showDots: true,
     showTrail: true,
-    showAngles: true,
+    showAngles: false,
     showRacketVector: true,
     showPhaseGuides: false,
-    showCoachVectors: true,
+    showCoachVectors: false,
   });
   const [activeTool, setActiveTool] = useState<AnnotationTool>('select');
   const [dotTrackGroup, setDotTrackGroup] = useState<string>('racket-tip');
@@ -111,14 +117,12 @@ export const App: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const livePrevFrameRef = useRef<FrameKinematics | null>(null);
 
-  // Clean up object URL on unmount / replace
   useEffect(() => {
     return () => {
       if (uploadedUrl) URL.revokeObjectURL(uploadedUrl);
     };
   }, [uploadedUrl]);
 
-  // Auth listener & strictly gated Firestore subscription
   useEffect(() => {
     let unsubReports: (() => void) | null = null;
     const unsubAuth = subscribeAuthState((nextUser) => {
@@ -132,9 +136,7 @@ export const App: React.FC = () => {
       unsubReports = subscribeCoachingReports(
         nextUser.uid,
         (items) => setReports(items),
-        (err) => {
-          console.error(err);
-        }
+        (err) => console.error(err)
       );
     });
     return () => {
@@ -143,7 +145,6 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Raw demo clip timeline (generated deterministically from stroke keyframes)
   const demoFrames = useMemo(
     () => generateDemoTimeline(activeDemoId, handedness),
     [activeDemoId, handedness]
@@ -152,7 +153,6 @@ export const App: React.FC = () => {
   const rawFrames = mode === 'demo' ? demoFrames : uploadedFrames;
   const manualAnnotationsCount = customDots.length + customLines.length + customAngles.length;
 
-  // Dispatch raw tracked frames to the 5-agent backend council (Alcaraz, Federer, Nadal, Ferrero + Mouratoglou)
   useEffect(() => {
     if (rawFrames.length === 0) {
       setMultiAgent(null);
@@ -187,7 +187,6 @@ export const App: React.FC = () => {
     return () => controller.abort();
   }, [rawFrames, strokeType, handedness, clipName, debateTrigger]);
 
-  // Prefer backend-refined dots & lines once the multi-agent council finishes refining them
   const activeFrames = useMemo(() => {
     if (
       multiAgent &&
@@ -201,7 +200,6 @@ export const App: React.FC = () => {
     return rawFrames;
   }, [multiAgent, rawFrames, clipName, strokeType, handedness]);
 
-  // Local instant fallback evaluation while backend council runs, then replaced by Mouratoglou's final consensus
   const evaluation = useMemo(() => {
     if (
       multiAgent &&
@@ -217,7 +215,6 @@ export const App: React.FC = () => {
     return evaluateClipBiomechanics(activeFrames, strokeType, handedness);
   }, [multiAgent, mode, activeFrames, liveUploadFrame, clipName, strokeType, handedness]);
 
-  // Active coach overlay vectors rendered onto the video canvas
   const agentOverlayLines = useMemo(() => {
     if (!multiAgent) return [];
     return activeCoachFilter === 'consensus'
@@ -232,7 +229,6 @@ export const App: React.FC = () => {
       : multiAgent.consensusOverlays.allProposedDots;
   }, [multiAgent, activeCoachFilter]);
 
-  // Resolve current frame closest to currentTimeSec
   const currentFrame = useMemo<FrameKinematics | null>(() => {
     if (
       mode === 'upload' &&
@@ -254,7 +250,6 @@ export const App: React.FC = () => {
     return best;
   }, [mode, activeFrames, liveUploadFrame, currentTimeSec]);
 
-  // Demo mode animation loop
   useEffect(() => {
     if (mode !== 'demo' || !isPlaying) return;
     let rafId = 0;
@@ -265,28 +260,22 @@ export const App: React.FC = () => {
       lastTs = now;
       setCurrentTimeSec((prev) => {
         const next = prev + dt * playbackRate;
-        if (next >= durationSec) {
-          if (loop) return next % durationSec;
-          setIsPlaying(false);
-          return durationSec;
-        }
-        return next;
+        return next >= durationSec ? next % durationSec : next;
       });
       rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [mode, isPlaying, playbackRate, durationSec, loop]);
+  }, [mode, isPlaying, playbackRate, durationSec]);
 
-  // Uploaded video playback & real-time pose tracking loop
   useEffect(() => {
     if (mode !== 'upload') return;
     const vid = videoRef.current;
     if (!vid) return;
     vid.playbackRate = playbackRate;
-    vid.loop = loop;
-  }, [mode, playbackRate, loop]);
+    vid.loop = true;
+  }, [mode, playbackRate]);
 
   useEffect(() => {
     if (mode !== 'upload') return;
@@ -323,15 +312,8 @@ export const App: React.FC = () => {
       vid.pause();
     }
 
-    const onEnded = () => {
-      if (!loop) setIsPlaying(false);
-    };
-    vid.addEventListener('ended', onEnded);
-    return () => {
-      cancelAnimationFrame(rafId);
-      vid.removeEventListener('ended', onEnded);
-    };
-  }, [mode, isPlaying, isScanning, trackerStatus, handedness, loop]);
+    return () => cancelAnimationFrame(rafId);
+  }, [mode, isPlaying, isScanning, trackerStatus, handedness]);
 
   const runFullVideoScan = useCallback(async () => {
     const vid = videoRef.current;
@@ -365,6 +347,7 @@ export const App: React.FC = () => {
     setDurationSec(meta.durationSec);
     setCurrentTimeSec(0);
     setIsPlaying(true);
+    setSelectedMovePhase(null);
     setActiveCoachFilter('consensus');
     setCustomDots([]);
     setCustomLines([]);
@@ -382,6 +365,7 @@ export const App: React.FC = () => {
     setUploadedFrames([]);
     setLiveUploadFrame(null);
     setMultiAgent(null);
+    setSelectedMovePhase(null);
     setActiveCoachFilter('consensus');
     livePrevFrameRef.current = null;
     setCurrentTimeSec(0);
@@ -405,6 +389,7 @@ export const App: React.FC = () => {
   const handleTimeChange = (t: number) => {
     const clamped = Math.max(0, Math.min(durationSec, t));
     setCurrentTimeSec(clamped);
+    setSelectedMovePhase(null);
     if (mode === 'upload' && videoRef.current) {
       videoRef.current.currentTime = clamped;
       if (trackerStatus === 'ready' && !isScanning) {
@@ -421,14 +406,32 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSelectMovePhase = (phaseId: 'load' | 'impact' | 'finish', timeSec: number) => {
+    setIsPlaying(false);
+    handleTimeChange(timeSec);
+    setSelectedMovePhase(phaseId);
+  };
+
   const handleJumpFromDebate = (t: number) => {
     setIsPlaying(false);
     handleTimeChange(t);
   };
 
+  const handleTogglePlay = () => {
+    setIsPlaying((prev) => {
+      if (!prev) setSelectedMovePhase(null);
+      return !prev;
+    });
+  };
+
   const handleStepFrame = (delta: number) => {
     setIsPlaying(false);
     handleTimeChange(currentTimeSec + delta * (1 / 30));
+  };
+
+  const handleCycleSpeed = () => {
+    const idx = SPEED_CYCLE.indexOf(playbackRate);
+    setPlaybackRate(SPEED_CYCLE[(idx + 1) % SPEED_CYCLE.length]);
   };
 
   const handleToggleOverlay = (key: keyof OverlayOptions) => {
@@ -472,7 +475,7 @@ export const App: React.FC = () => {
     const res = await signInWithGoogle();
     if (res.user) return res.user;
     if (res.errorMessage) {
-      setAuthError('Sign-in popup could not complete in this window.');
+      setAuthError('Sign-in popup blocked.');
       setShowStandaloneLink(Boolean(res.needsStandaloneTab));
     }
     return null;
@@ -488,7 +491,7 @@ export const App: React.FC = () => {
         if (!res.user) {
           setSaveFeedback({
             type: 'error',
-            message: 'Sign in with Google to save your coaching report.',
+            message: 'Sign in with Google to save.',
             showStandaloneLink: Boolean(res.needsStandaloneTab),
           });
           setIsSaving(false);
@@ -529,12 +532,12 @@ export const App: React.FC = () => {
 
       setSaveFeedback({
         type: 'success',
-        message: `Saved ${evaluation.overallRating.toFixed(1)}/10 Mouratoglou council report to your library.`,
+        message: `Saved (${evaluation.overallRating.toFixed(1)}/10).`,
       });
     } catch (err) {
       setSaveFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Unable to save coaching report.',
+        message: err instanceof Error ? err.message : 'Unable to save report.',
       });
     } finally {
       setIsSaving(false);
@@ -543,50 +546,29 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <header className="studio-header">
+      <header className="studio-header compact-header">
         <div className="brand-lockup">
           <div className="brand-mark" aria-hidden="true">
             <span className="brand-dot" />
             <span className="brand-arc" />
           </div>
-          <div>
-            <h1 className="brand-title">StrokeLab</h1>
-            <span className="brand-subtitle">
-              5-Coach Biomechanics Council &amp; Motion Studio
-            </span>
-          </div>
+          <h1 className="brand-title">StrokeLab</h1>
         </div>
 
-        <div className="header-controls">
-          <div className="segmented-control" role="group" aria-label="Stroke category">
-            {STROKE_TYPES.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                className={`seg-btn ${strokeType === st.id ? 'is-active' : ''}`}
-                onClick={() => setStrokeType(st.id)}
-              >
-                {st.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="segmented-control" role="group" aria-label="Dominant hand">
+        <div className="segmented-control" role="group" aria-label="Stroke">
+          {STROKE_TYPES.map((st) => (
             <button
+              key={st.id}
               type="button"
-              className={`seg-btn ${handedness === 'right' ? 'is-active' : ''}`}
-              onClick={() => setHandedness('right')}
+              className={`seg-btn ${strokeType === st.id ? 'is-active' : ''}`}
+              onClick={() => {
+                setStrokeType(st.id);
+                setSelectedMovePhase(null);
+              }}
             >
-              RH
+              {st.label}
             </button>
-            <button
-              type="button"
-              className={`seg-btn ${handedness === 'left' ? 'is-active' : ''}`}
-              onClick={() => setHandedness('left')}
-            >
-              LH
-            </button>
-          </div>
+          ))}
         </div>
 
         <div className="header-actions">
@@ -596,7 +578,7 @@ export const App: React.FC = () => {
             className="btn-library"
             onClick={() => setDrawerOpen(true)}
           >
-            <FolderKanban size={15} />
+            <FolderKanban size={14} />
             <span>Sessions</span>
             {reports.length > 0 && <span className="count-badge">{reports.length}</span>}
           </button>
@@ -606,9 +588,9 @@ export const App: React.FC = () => {
               type="button"
               className="btn-auth"
               onClick={() => void signOutCoach()}
-              title={`Signed in as ${user.email || 'Coach'} — click to sign out`}
+              title={user.email || 'Sign out'}
             >
-              <LogOut size={15} />
+              <LogOut size={14} />
               <span>Sign Out</span>
             </button>
           ) : (
@@ -618,14 +600,14 @@ export const App: React.FC = () => {
               className="btn-auth"
               onClick={() => void handleSignIn()}
             >
-              <LogIn size={15} />
+              <LogIn size={14} />
               <span>Sign in with Google</span>
             </button>
           )}
         </div>
       </header>
 
-      <main className="studio-grid">
+      <main className="studio-grid simplified-grid">
         <VideoStage
           mode={mode}
           activeDemoId={activeDemoId}
@@ -635,23 +617,22 @@ export const App: React.FC = () => {
           onUploadFile={handleUploadFile}
           strokeType={strokeType}
           handedness={handedness}
+          onHandednessChange={setHandedness}
           frames={activeFrames}
           currentTimeSec={currentTimeSec}
           durationSec={durationSec}
           isPlaying={isPlaying}
           playbackRate={playbackRate}
-          loop={loop}
           onTimeChange={handleTimeChange}
-          onTogglePlay={() => setIsPlaying((p) => !p)}
+          onSelectPhase={handleSelectMovePhase}
+          onTogglePlay={handleTogglePlay}
           onStepFrame={handleStepFrame}
-          onPlaybackRateChange={setPlaybackRate}
-          onToggleLoop={() => setLoop((l) => !l)}
+          onCyclePlaybackRate={handleCycleSpeed}
           videoRef={videoRef}
           onVideoLoadedMetadata={handleVideoLoadedMetadata}
           onRescanVideo={() => void runFullVideoScan()}
           isScanning={isScanning}
           scanProgress={scanProgress}
-          trackerStatus={trackerStatus}
           overlayOptions={overlayOptions}
           onToggleOverlay={handleToggleOverlay}
           activeTool={activeTool}
@@ -671,8 +652,9 @@ export const App: React.FC = () => {
           agentOverlayLines={agentOverlayLines}
           agentOverlayDots={agentOverlayDots}
           activeCoachFilter={activeCoachFilter}
-          trackingRefinement={multiAgent?.trackingRefinement ?? null}
-          isCouncilRunning={isCouncilRunning}
+          ghostCoach={ghostCoach}
+          onSelectGhostCoach={setGhostCoach}
+          onGhostFrameUpdate={setActiveGhostFrame}
         />
 
         <RatingPanel
@@ -682,10 +664,16 @@ export const App: React.FC = () => {
           councilError={councilError}
           activeCoachFilter={activeCoachFilter}
           onSelectCoachFilter={setActiveCoachFilter}
+          ghostCoach={ghostCoach}
+          onSelectGhostCoach={setGhostCoach}
+          activeGhostFrame={activeGhostFrame}
+          currentFrame={currentFrame}
+          currentTimeSec={currentTimeSec}
+          isPlaying={isPlaying}
+          selectedMovePhase={selectedMovePhase}
+          onSelectMovePhase={handleSelectMovePhase}
           onJumpToTime={handleJumpFromDebate}
           onRerunDebate={() => setDebateTrigger((n) => n + 1)}
-          strokeType={strokeType}
-          handedness={handedness}
           playerName={playerName}
           onPlayerNameChange={setPlayerName}
           coachNotes={coachNotes}

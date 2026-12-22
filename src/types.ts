@@ -220,6 +220,17 @@ export interface OrchestratorVerdict {
   councilRatings: CouncilRatingsMap;
 }
 
+export interface MoveInsight {
+  phaseId: 'load' | 'impact' | 'finish';
+  label: string;
+  timeSec: number;
+  score: number;
+  leadCoach: string;
+  metricLine: string;
+  cue: string;
+  fix: string;
+}
+
 export interface MultiAgentAnalysisResponse {
   ok: boolean;
   clipName: string;
@@ -233,6 +244,7 @@ export interface MultiAgentAnalysisResponse {
     allProposedLines: AgentOverlayLine[];
     allProposedDots: AgentOverlayDot[];
   };
+  moveInsights?: MoveInsight[];
   agents: SpecialistCoachReport[];
   debateTranscript: DebateEntry[];
   orchestratorVerdict: OrchestratorVerdict;

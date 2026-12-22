@@ -524,30 +524,30 @@ export function renderProGhostBody(
     ctx.fill();
   }
 
-  // 4. Crisp bottom-left Pro Ghost phase caption badge inside the viewport
-  ctx.globalAlpha = 0.94;
-  const badgeText = `PRO GHOST · ${ghost.coachName.toUpperCase()} · ${ghost.phaseName}`;
+  // 4. Concise bottom-left Pro Ghost phase caption badge
+  ctx.globalAlpha = 0.9;
+  const badgeText = `${ghost.coachName.split(' ').slice(-1)[0]} · ${ghost.phaseName}`;
   ctx.font = '600 10.5px "JetBrains Mono", monospace';
   const tw = ctx.measureText(badgeText).width;
   const bx = 12;
-  const by = height - 30;
-  ctx.fillStyle = 'rgba(10, 15, 22, 0.84)';
+  const by = height - 28;
+  ctx.fillStyle = 'rgba(10, 15, 22, 0.8)';
   ctx.strokeStyle = ghost.color;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.roundRect(bx, by, tw + 22, 20, 5);
+  ctx.roundRect(bx, by, tw + 20, 19, 5);
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = ghost.color;
   ctx.beginPath();
-  ctx.arc(bx + 10, by + 10, 3.5, 0, Math.PI * 2);
+  ctx.arc(bx + 9, by + 9.5, 3, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = '#F8FAFC';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(badgeText, bx + 18, by + 10.5);
+  ctx.fillText(badgeText, bx + 16, by + 10);
 
   ctx.restore();
 }
