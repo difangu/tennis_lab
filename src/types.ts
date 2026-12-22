@@ -35,6 +35,13 @@ export interface FrameKinematics {
   ballPos?: { x: number; y: number; visible: boolean };
 }
 
+export interface PillarCoachVotes {
+  alcaraz: number;
+  federer: number;
+  nadal: number;
+  ferrero: number;
+}
+
 export interface PillarScore {
   key: string;
   label: string;
@@ -43,6 +50,12 @@ export interface PillarScore {
   benchmark: string;
   status: 'optimal' | 'developing' | 'needs_work';
   detail: string;
+  baselineScore?: number;
+  deltaFromBaseline?: number;
+  coachVotes?: PillarCoachVotes;
+  leadAuthority?: string;
+  spread?: number;
+  verdictNote?: string;
 }
 
 export interface StrokePhaseMarker {
@@ -155,6 +168,12 @@ export interface SpecialistCoachReport {
   role: string;
   accent: string;
   rating: number;
+  pillarScores: {
+    key: string;
+    label: string;
+    score: number;
+    deltaFromBaseline: number;
+  }[];
   priorityPillar: string;
   priorityScore: number;
   focusTimeSec: number;

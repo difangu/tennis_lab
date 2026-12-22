@@ -182,10 +182,89 @@ export const CoachCouncilPanel: React.FC<CoachCouncilPanelProps> = ({
                     {agent.rating.toFixed(1)}
                   </span>
                 </span>
-                <span className="chip-sub">{agent.priorityPillar}</span>
+                <span className="chip-sub">Lowest: {agent.priorityPillar} ({agent.priorityScore.toFixed(1)})</span>
               </button>
             );
           })}
+        </div>
+      </div>
+
+      {/* 4-Coach x 6-Pillar Scorecard Matrix + Patrick Mouratoglou Final Judgement */}
+      <div className="scorecard-matrix-card" aria-label="4-Coach Pillar Scorecard Matrix">
+        <div className="matrix-header">
+          <h4>Council Pillar Scorecard</h4>
+          <span className="matrix-sub">Each coach rates all 6 pillars → Mouratoglou final call</span>
+        </div>
+        <div className="matrix-scroll">
+          <table className="scorecard-table">
+            <thead>
+              <tr>
+                <th scope="col">Pillar</th>
+                <th scope="col" title="Carlos Alcaraz" style={{ color: '#D4F032' }}>
+                  CA
+                </th>
+                <th scope="col" title="Roger Federer" style={{ color: '#38BDF8' }}>
+                  RF
+                </th>
+                <th scope="col" title="Rafael Nadal" style={{ color: '#EA6A3D' }}>
+                  RN
+                </th>
+                <th scope="col" title="Juan Carlos Ferrero" style={{ color: '#22C55E' }}>
+                  JF
+                </th>
+                <th scope="col" title="Patrick Mouratoglou Final Judgement" className="col-final">
+                  PM Final
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {analysis.evaluation.pillarScores.map((pillar) => {
+                const votes = pillar.coachVotes;
+                return (
+                  <tr key={pillar.key}>
+                    <td className="col-pillar" title={pillar.verdictNote || pillar.label}>
+                      {pillar.label}
+                    </td>
+                    <td className={activeCoachFilter === 'alcaraz' ? 'is-col-focus' : ''}>
+                      {votes ? votes.alcaraz.toFixed(1) : '—'}
+                    </td>
+                    <td className={activeCoachFilter === 'federer' ? 'is-col-focus' : ''}>
+                      {votes ? votes.federer.toFixed(1) : '—'}
+                    </td>
+                    <td className={activeCoachFilter === 'nadal' ? 'is-col-focus' : ''}>
+                      {votes ? votes.nadal.toFixed(1) : '—'}
+                    </td>
+                    <td className={activeCoachFilter === 'ferrero' ? 'is-col-focus' : ''}>
+                      {votes ? votes.ferrero.toFixed(1) : '—'}
+                    </td>
+                    <td className="col-final">{pillar.score.toFixed(1)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th scope="row" className="col-pillar">
+                  Overall Movement
+                </th>
+                <td style={{ color: '#D4F032' }}>
+                  {orchestratorVerdict.councilRatings.alcaraz.toFixed(1)}
+                </td>
+                <td style={{ color: '#38BDF8' }}>
+                  {orchestratorVerdict.councilRatings.federer.toFixed(1)}
+                </td>
+                <td style={{ color: '#EA6A3D' }}>
+                  {orchestratorVerdict.councilRatings.nadal.toFixed(1)}
+                </td>
+                <td style={{ color: '#22C55E' }}>
+                  {orchestratorVerdict.councilRatings.ferrero.toFixed(1)}
+                </td>
+                <td className="col-final col-final-overall">
+                  {orchestratorVerdict.finalRating.toFixed(1)}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
         </div>
       </div>
 

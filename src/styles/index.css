@@ -2052,3 +2052,157 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+/* 4-Coach x 6-Pillar Scorecard Matrix & Per-Pillar Arbitration Votes */
+.scorecard-matrix-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.matrix-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.matrix-header h4 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.matrix-sub {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+}
+
+.matrix-scroll {
+  overflow-x: auto;
+}
+
+.scorecard-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.72rem;
+}
+
+.scorecard-table th,
+.scorecard-table td {
+  padding: 6px 5px;
+  text-align: right;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.scorecard-table th {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.scorecard-table .col-pillar {
+  font-family: var(--font-sans);
+  text-align: left;
+  color: var(--text-primary);
+  font-weight: 500;
+  max-width: 145px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scorecard-table td.is-col-focus {
+  background: rgba(212, 240, 50, 0.08);
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.scorecard-table .col-final {
+  font-weight: 700;
+  color: var(--accent-lime);
+  border-left: 1px solid var(--border-subtle);
+  padding-left: 8px;
+}
+
+.scorecard-table tfoot th,
+.scorecard-table tfoot td {
+  border-top: 1px solid var(--border-strong);
+  border-bottom: none;
+  padding-top: 8px;
+  font-weight: 700;
+}
+
+.scorecard-table .col-final-overall {
+  font-size: 0.82rem;
+}
+
+.pillar-delta {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.pillar-delta.is-up {
+  background: var(--accent-turf-dim);
+  color: #86efac;
+}
+
+.pillar-delta.is-down {
+  background: var(--accent-clay-dim);
+  color: #fdba74;
+}
+
+.pillar-votes-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.pillar-vote-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.69rem;
+  color: var(--text-secondary);
+}
+
+.pillar-vote-chip i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.pillar-vote-chip strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.pillar-vote-chip.is-lead {
+  border-color: rgba(212, 240, 50, 0.42);
+  background: rgba(212, 240, 50, 0.06);
+}
+
+.pillar-verdict-note {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  color: var(--accent-cyan);
+  line-height: 1.4;
+}

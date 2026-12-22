@@ -209,6 +209,7 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
         <div className="pillars-list">
           {evaluation.pillarScores.map((pillar) => {
             const pColor = scoreColor(pillar.score);
+            const delta = pillar.deltaFromBaseline ?? 0;
             return (
               <div key={pillar.key} className="pillar-row">
                 <div className="pillar-header">
@@ -217,6 +218,14 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
                     <span className={`pillar-badge status-${pillar.status}`}>
                       {statusLabel(pillar.status)}
                     </span>
+                    {Math.abs(delta) >= 0.1 && (
+                      <span
+                        className={`pillar-delta ${delta > 0 ? 'is-up' : 'is-down'}`}
+                        title={`Patrick Mouratoglou adjusted ${delta > 0 ? '+' : ''}${delta.toFixed(1)} from raw kinematic baseline (${pillar.baselineScore?.toFixed(1)})`}
+                      >
+                        {delta > 0 ? `+${delta.toFixed(1)}` : delta.toFixed(1)}
+                      </span>
+                    )}
                     <strong className="pillar-score" style={{ color: pColor }}>
                       {pillar.score.toFixed(1)}
                     </strong>
@@ -237,7 +246,38 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
                   </span>
                   <span>Pro Target: {pillar.benchmark}</span>
                 </div>
+                {pillar.coachVotes && (
+                  <div className="pillar-votes-row" aria-label={`Coach grades for ${pillar.label}`}>
+                    <span
+                      className={`pillar-vote-chip ${pillar.leadAuthority === 'Carlos Alcaraz' ? 'is-lead' : ''}`}
+                    >
+                      <i style={{ backgroundColor: '#D4F032' }} />
+                      Alcaraz <strong>{pillar.coachVotes.alcaraz.toFixed(1)}</strong>
+                    </span>
+                    <span
+                      className={`pillar-vote-chip ${pillar.leadAuthority === 'Roger Federer' ? 'is-lead' : ''}`}
+                    >
+                      <i style={{ backgroundColor: '#38BDF8' }} />
+                      Federer <strong>{pillar.coachVotes.federer.toFixed(1)}</strong>
+                    </span>
+                    <span
+                      className={`pillar-vote-chip ${pillar.leadAuthority === 'Rafael Nadal' ? 'is-lead' : ''}`}
+                    >
+                      <i style={{ backgroundColor: '#EA6A3D' }} />
+                      Nadal <strong>{pillar.coachVotes.nadal.toFixed(1)}</strong>
+                    </span>
+                    <span
+                      className={`pillar-vote-chip ${pillar.leadAuthority === 'Juan Carlos Ferrero' ? 'is-lead' : ''}`}
+                    >
+                      <i style={{ backgroundColor: '#22C55E' }} />
+                      Ferrero <strong>{pillar.coachVotes.ferrero.toFixed(1)}</strong>
+                    </span>
+                  </div>
+                )}
                 <p className="pillar-detail">{pillar.detail}</p>
+                {pillar.verdictNote && (
+                  <p className="pillar-verdict-note">{pillar.verdictNote}</p>
+                )}
               </div>
             );
           })}
