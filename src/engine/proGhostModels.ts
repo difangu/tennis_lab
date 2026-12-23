@@ -48,6 +48,26 @@ export interface ProGhostSample {
     pelvis: ProjectedPoint;
     chest: ProjectedPoint;
   };
+  world3D: Record<keyof ProGhostSample['joints'], Vec3>;
+  racket3D: {
+    butt: Vec3;
+    throat: Vec3;
+    headCenter: Vec3;
+    tip: Vec3;
+    sideA: Vec3;
+    sideB: Vec3;
+    dir: Vec3;
+    faceNormal: Vec3;
+  };
+  gaze3D: Vec3;
+  poseAngles: {
+    pelvisYawDeg: number;
+    torsoYawDeg: number;
+    torsoPitchDeg: number;
+    torsoRollDeg: number;
+  };
+  mirrorLeft: boolean;
+  azimuthDeg: number;
   racket: {
     butt: ProjectedPoint;
     throat: ProjectedPoint;
@@ -70,6 +90,8 @@ export interface ProSwingPathSample {
   color: string;
   wristPts: { x: number; y: number; progress: number }[];
   tipPts: { x: number; y: number; progress: number }[];
+  worldWristPts: { x: number; y: number; z: number; progress: number }[];
+  worldTipPts: { x: number; y: number; z: number; progress: number }[];
   impactPt: { x: number; y: number };
 }
 
@@ -1255,6 +1277,66 @@ function project3DToCanvas(
   };
 }
 
+/** Analytical 3D 2-bone IK solver keeping exact constant anatomical human limb lengths */
+function solveTwoBoneIK(
+  root: Vec3,
+  target: Vec3,
+  poleHint: Vec3,
+  len1: number,
+  len2: number
+): { mid: Vec3; end: Vec3 } {
+  const dx = target.x - root.x;
+  const dy = target.y - root.y;
+  const dz = target.z - root.z;
+  const rawDist = Math.hypot(dx, dy, dz);
+  const dir: Vec3 =
+    rawDist > 1e-5 ? { x: dx / rawDist, y: dy / rawDist, z: dz / rawDist } : { x: 0, y: -1, z: 0 };
+
+  const minReach = Math.abs(len1 - len2) + 0.035;
+  const maxReach = (len1 + len2) * 0.996;
+  const dist = Math.max(minReach, Math.min(maxReach, rawDist));
+
+  const end: Vec3 = {
+    x: root.x + dir.x * dist,
+    y: root.y + dir.y * dist,
+    z: root.z + dir.z * dist,
+  };
+
+  // Pole direction perpendicular to root->end axis
+  const px = poleHint.x - root.x;
+  const py = poleHint.y - root.y;
+  const pz = poleHint.z - root.z;
+  const proj = px * dir.x + py * dir.y + pz * dir.z;
+  let bx = px - dir.x * proj;
+  let by = py - dir.y * proj;
+  let bz = pz - dir.z * proj;
+  let bLen = Math.hypot(bx, by, bz);
+  if (bLen < 1e-4) {
+    // Fallback bend axis perpendicular to dir
+    const fb = cross3(dir, Math.abs(dir.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 });
+    bx = fb.x;
+    by = fb.y;
+    bz = fb.z;
+    bLen = Math.hypot(bx, by, bz) || 1;
+  }
+  bx /= bLen;
+  by /= bLen;
+  bz /= bLen;
+
+  // Law of cosines for exact mid joint placement
+  const cosA = Math.max(-1, Math.min(1, (len1 * len1 + dist * dist - len2 * len2) / (2 * len1 * dist)));
+  const along = len1 * cosA;
+  const perp = len1 * Math.sqrt(Math.max(0, 1 - cosA * cosA));
+
+  const mid: Vec3 = {
+    x: root.x + dir.x * along + bx * perp,
+    y: root.y + dir.y * along + by * perp,
+    z: root.z + dir.z * along + bz * perp,
+  };
+
+  return { mid, end };
+}
+
 function build3DSkeletonFromPose(pose: Pose3DKey): {
   raw3D: Record<keyof ProGhostSample['joints'], Vec3>;
   racket3D: {
@@ -1264,11 +1346,13 @@ function build3DSkeletonFromPose(pose: Pose3DKey): {
     tip: Vec3;
     sideA: Vec3;
     sideB: Vec3;
+    dir: Vec3;
+    faceNormal: Vec3;
   };
   gaze3D: Vec3;
   angles: { domElbow: number; minKnee: number; trunkLean: number };
 } {
-  const torsoLen = 0.285;
+  const torsoLen = 0.27;
   const pitchRad = degToRad(pose.torsoPitchDeg);
   const rollRad = degToRad(pose.torsoRollDeg);
   const torsoYawRad = degToRad(pose.torsoYawDeg);
@@ -1281,10 +1365,11 @@ function build3DSkeletonFromPose(pose: Pose3DKey): {
     z: pose.pelvis.z + Math.sin(pitchRad) * torsoLen,
   };
 
-  // Shoulder half-width vector rotated by torsoYaw & shoulder roll tilt
+  // Shoulder half-width vector rotated by torsoYaw & shoulder roll tilt:
+  // Negative torsoYaw coils the right (+X) shoulder BACK toward -Z and left shoulder FORWARD toward +Z!
   const sHalf = 0.145;
   const sDx = Math.cos(torsoYawRad) * sHalf;
-  const sDz = -Math.sin(torsoYawRad) * sHalf;
+  const sDz = Math.sin(torsoYawRad) * sHalf;
   const sDy = Math.sin(rollRad) * sHalf * 0.9;
 
   const lShoulder: Vec3 = { x: chest.x - sDx, y: chest.y - sDy, z: chest.z - sDz };
@@ -1293,7 +1378,7 @@ function build3DSkeletonFromPose(pose: Pose3DKey): {
   // Hip half-width rotated by pelvisYaw
   const hHalf = 0.1;
   const hDx = Math.cos(pelvisYawRad) * hHalf;
-  const hDz = -Math.sin(pelvisYawRad) * hHalf;
+  const hDz = Math.sin(pelvisYawRad) * hHalf;
   const lHip: Vec3 = { x: pose.pelvis.x - hDx, y: pose.pelvis.y, z: pose.pelvis.z - hDz };
   const rHip: Vec3 = { x: pose.pelvis.x + hDx, y: pose.pelvis.y, z: pose.pelvis.z + hDz };
 
@@ -1314,35 +1399,51 @@ function build3DSkeletonFromPose(pose: Pose3DKey): {
     z: head.z + pose.gazeOffset.z,
   };
 
-  const lToe: Vec3 = { x: pose.lAnkle.x - 0.03, y: Math.max(0.01, pose.lAnkle.y - 0.03), z: pose.lAnkle.z + 0.085 };
-  const rToe: Vec3 = { x: pose.rAnkle.x + 0.03, y: Math.max(0.01, pose.rAnkle.y - 0.03), z: pose.rAnkle.z + 0.085 };
+  // Exact anatomical 2-bone IK keeping constant human upper-arm (0.185), forearm (0.175), thigh (0.245), shin (0.235)
+  const rArmIK = solveTwoBoneIK(rShoulder, pose.rWrist, pose.rElbow, 0.185, 0.175);
+  const lArmIK = solveTwoBoneIK(lShoulder, pose.lWrist, pose.lElbow, 0.185, 0.175);
+  const lLegIK = solveTwoBoneIK(lHip, pose.lAnkle, pose.lKnee, 0.245, 0.235);
+  const rLegIK = solveTwoBoneIK(rHip, pose.rAnkle, pose.rKnee, 0.245, 0.235);
 
-  // Realistic 3D Tennis Racket Geometry (27" pro frame ~0.37 of body height)
+  const lToe: Vec3 = {
+    x: lLegIK.end.x - 0.03,
+    y: Math.max(0.01, lLegIK.end.y - 0.03),
+    z: lLegIK.end.z + 0.085,
+  };
+  const rToe: Vec3 = {
+    x: rLegIK.end.x + 0.03,
+    y: Math.max(0.01, rLegIK.end.y - 0.03),
+    z: rLegIK.end.z + 0.085,
+  };
+
+  // Realistic 3D Tennis Racket Geometry anchored directly on IK-solved hitting wrist!
   const rDir = normalize3(pose.racketDir);
+  const rNormal = normalize3(pose.racketFaceNormal);
   const rLen = 0.37;
+  const domW = rArmIK.end;
   const butt: Vec3 = {
-    x: pose.rWrist.x - rDir.x * 0.035,
-    y: pose.rWrist.y - rDir.y * 0.035,
-    z: pose.rWrist.z - rDir.z * 0.035,
+    x: domW.x - rDir.x * 0.035,
+    y: domW.y - rDir.y * 0.035,
+    z: domW.z - rDir.z * 0.035,
   };
   const throat: Vec3 = {
-    x: pose.rWrist.x + rDir.x * (rLen * 0.38),
-    y: pose.rWrist.y + rDir.y * (rLen * 0.38),
-    z: pose.rWrist.z + rDir.z * (rLen * 0.38),
+    x: domW.x + rDir.x * (rLen * 0.38),
+    y: domW.y + rDir.y * (rLen * 0.38),
+    z: domW.z + rDir.z * (rLen * 0.38),
   };
   const headCenter: Vec3 = {
-    x: pose.rWrist.x + rDir.x * (rLen * 0.72),
-    y: pose.rWrist.y + rDir.y * (rLen * 0.72),
-    z: pose.rWrist.z + rDir.z * (rLen * 0.72),
+    x: domW.x + rDir.x * (rLen * 0.72),
+    y: domW.y + rDir.y * (rLen * 0.72),
+    z: domW.z + rDir.z * (rLen * 0.72),
   };
   const tip: Vec3 = {
-    x: pose.rWrist.x + rDir.x * rLen,
-    y: pose.rWrist.y + rDir.y * rLen,
-    z: pose.rWrist.z + rDir.z * rLen,
+    x: domW.x + rDir.x * rLen,
+    y: domW.y + rDir.y * rLen,
+    z: domW.z + rDir.z * rLen,
   };
 
   // Transverse hoop width vector perpendicular to shaft & string-bed normal
-  const sideVec = normalize3(cross3(rDir, pose.racketFaceNormal));
+  const sideVec = normalize3(cross3(rDir, rNormal));
   const hoopHalfWidth = 0.072;
   const sideA: Vec3 = {
     x: headCenter.x + sideVec.x * hoopHalfWidth,
@@ -1370,9 +1471,9 @@ function build3DSkeletonFromPose(pose: Pose3DKey): {
     return (Math.acos(cos) * 180) / Math.PI;
   };
 
-  const domElbow = angle3D(rShoulder, pose.rElbow, pose.rWrist);
-  const leftKnee = angle3D(lHip, pose.lKnee, pose.lAnkle);
-  const rightKnee = angle3D(rHip, pose.rKnee, pose.rAnkle);
+  const domElbow = angle3D(rShoulder, rArmIK.mid, rArmIK.end);
+  const leftKnee = angle3D(lHip, lLegIK.mid, lLegIK.end);
+  const rightKnee = angle3D(rHip, rLegIK.mid, rLegIK.end);
 
   return {
     raw3D: {
@@ -1380,22 +1481,22 @@ function build3DSkeletonFromPose(pose: Pose3DKey): {
       neck,
       lShoulder,
       rShoulder,
-      lElbow: pose.lElbow,
-      rElbow: pose.rElbow,
-      lWrist: pose.lWrist,
-      rWrist: pose.rWrist,
+      lElbow: lArmIK.mid,
+      rElbow: rArmIK.mid,
+      lWrist: lArmIK.end,
+      rWrist: rArmIK.end,
       lHip,
       rHip,
-      lKnee: pose.lKnee,
-      rKnee: pose.rKnee,
-      lAnkle: pose.lAnkle,
-      rAnkle: pose.rAnkle,
+      lKnee: lLegIK.mid,
+      rKnee: rLegIK.mid,
+      lAnkle: lLegIK.end,
+      rAnkle: rLegIK.end,
       lToe,
       rToe,
       pelvis: pose.pelvis,
       chest,
     },
-    racket3D: { butt, throat, headCenter, tip, sideA, sideB },
+    racket3D: { butt, throat, headCenter, tip, sideA, sideB, dir: rDir, faceNormal: rNormal },
     gaze3D,
     angles: {
       domElbow,
@@ -1406,7 +1507,7 @@ function build3DSkeletonFromPose(pose: Pose3DKey): {
 }
 
 /**
- * Samples a single realistic 3D-projected Pro Coach ghost frame synchronized
+ * Samples a single realistic 3D-rigged Pro Coach ghost frame synchronized
  * to the player's video timestamp, ground plane, scale, and camera viewing angle.
  */
 export function sampleProGhostFrame(
@@ -1434,6 +1535,17 @@ export function sampleProGhostFrame(
     signatureLabel: meta.styleTag[strokeType],
     progress,
     phaseName: pose.phase,
+    world3D: raw3D,
+    racket3D,
+    gaze3D,
+    poseAngles: {
+      pelvisYawDeg: pose.pelvisYawDeg,
+      torsoYawDeg: pose.torsoYawDeg,
+      torsoPitchDeg: pose.torsoPitchDeg,
+      torsoRollDeg: pose.torsoRollDeg,
+    },
+    mirrorLeft,
+    azimuthDeg: azimuth,
     joints: {
       head: proj(raw3D.head),
       neck: proj(raw3D.neck),
@@ -1468,8 +1580,8 @@ export function sampleProGhostFrame(
 }
 
 /**
- * Generates the complete smooth 3D-projected swing path (racket-tip + hitting wrist curves)
- * for a given coach across the stroke from unit turn through follow-through.
+ * Generates the complete smooth 3D swing path (racket-tip + hitting wrist curves in both
+ * true 3D world space and projected screen coordinates) for a coach across the stroke.
  */
 export function sampleProSwingPath(
   coachId: ProCoachId,
@@ -1487,6 +1599,8 @@ export function sampleProSwingPath(
   const steps = 46;
   const wristPts: { x: number; y: number; progress: number }[] = [];
   const tipPts: { x: number; y: number; progress: number }[] = [];
+  const worldWristPts: { x: number; y: number; z: number; progress: number }[] = [];
+  const worldTipPts: { x: number; y: number; z: number; progress: number }[] = [];
   let impactPt = { x: reg.anchorX, y: reg.groundY - reg.bodyHeight * 0.55 };
 
   // Trace from unit turn (0.14) through peak follow-through (0.86)
@@ -1498,6 +1612,19 @@ export function sampleProSwingPath(
     const tip = proj(racket3D.tip);
     wristPts.push({ x: w.x, y: w.y, progress });
     tipPts.push({ x: tip.x, y: tip.y, progress });
+    const sx = mirrorLeft ? -1 : 1;
+    worldWristPts.push({
+      x: raw3D.rWrist.x * sx,
+      y: raw3D.rWrist.y,
+      z: raw3D.rWrist.z,
+      progress,
+    });
+    worldTipPts.push({
+      x: racket3D.tip.x * sx,
+      y: racket3D.tip.y,
+      z: racket3D.tip.z,
+      progress,
+    });
     if (Math.abs(progress - 0.58) < 0.012) {
       impactPt = { x: tip.x, y: tip.y };
     }
@@ -1509,6 +1636,8 @@ export function sampleProSwingPath(
     color: meta.color,
     wristPts,
     tipPts,
+    worldWristPts,
+    worldTipPts,
     impactPt,
   };
 }

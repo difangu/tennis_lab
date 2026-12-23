@@ -349,6 +349,8 @@ button {
 }
 
 .stage-video,
+.stage-demo-bg-canvas,
+.stage-canvas-3d,
 .stage-canvas {
   position: absolute;
   inset: 0;
@@ -357,13 +359,23 @@ button {
   display: block;
 }
 
+.stage-video,
+.stage-demo-bg-canvas {
+  z-index: 1;
+}
+
 .stage-video {
   object-fit: contain;
   background: #070b10;
 }
 
-.stage-canvas {
+.stage-canvas-3d {
   z-index: 2;
+  pointer-events: none;
+}
+
+.stage-canvas {
+  z-index: 3;
   touch-action: none;
 }
 

@@ -45,6 +45,7 @@ import {
   type ProCoachId,
   type ProGhostSample,
 } from '../engine/proGhostModels';
+import { ProGhost3DEngine } from '../engine/proGhost3D';
 
 interface VideoStageProps {
   mode: 'demo' | 'upload';
@@ -175,14 +176,19 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   onSelectGhostCoach,
   onGhostFrameUpdate,
 }) => {
+  const demoBgCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glEngineRef = useRef<ProGhost3DEngine | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [webglActive, setWebglActive] = useState(false);
+  const [glModelTick, setGlModelTick] = useState(0);
 
   const [swingPathMode, setSwingPathMode] = useState<'all' | 'active' | 'off'>('all');
   const [azimuthOffsetDeg, setAzimuthOffsetDeg] = useState<number>(0);
-  const [ghostOpacity, setGhostOpacity] = useState<number>(0.64);
+  const [ghostOpacity, setGhostOpacity] = useState<number>(0.72);
 
   const [draftLine, setDraftLine] = useState<{
     x1: number;
@@ -200,6 +206,27 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     setDraftLine(null);
     setDraftAnglePts([]);
   }, [activeTool]);
+
+  // Mount hardware-accelerated Three.js WebGL 3D Ghost engine
+  useEffect(() => {
+    const glCanvas = glCanvasRef.current;
+    if (!glCanvas) return;
+    let engine: ProGhost3DEngine | null = null;
+    try {
+      engine = new ProGhost3DEngine(glCanvas, () => {
+        setGlModelTick((n) => n + 1);
+      });
+      glEngineRef.current = engine;
+      setWebglActive(true);
+    } catch (err) {
+      console.warn('WebGL 3D Ghost unavailable, falling back to 2D canvas:', err);
+      setWebglActive(false);
+    }
+    return () => {
+      glEngineRef.current = null;
+      engine?.dispose();
+    };
+  }, []);
 
   const cameraReg = useMemo(
     () => estimateCameraRegistration(frames, phases, durationSec, handedness),
@@ -236,7 +263,46 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     onGhostFrameUpdate?.(proGhostFrame);
   }, [proGhostFrame, onGhostFrameUpdate]);
 
+  // Render Real 3D Rigged Athlete Model & 3D Volumetric Swing Path Ribbons
   useEffect(() => {
+    const engine = glEngineRef.current;
+    if (!engine || !webglActive) return;
+    engine.render({
+      width: 960,
+      height: 540,
+      cameraReg,
+      azimuthOffsetDeg,
+      ghostFrame: proGhostFrame,
+      ghostOpacity,
+      swingPaths: proSwingPaths,
+      activeStrokeProgress,
+      emphasizedCoach: ghostCoach,
+    });
+  }, [
+    webglActive,
+    glModelTick,
+    cameraReg,
+    azimuthOffsetDeg,
+    proGhostFrame,
+    ghostOpacity,
+    proSwingPaths,
+    activeStrokeProgress,
+    ghostCoach,
+  ]);
+
+  // Render Layer 1 (Demo Court background) + Layer 3 (2D Tracking Dots/Lines & Annotations)
+  useEffect(() => {
+    const bgCanvas = demoBgCanvasRef.current;
+    if (bgCanvas) {
+      const bgCtx = bgCanvas.getContext('2d');
+      if (bgCtx) {
+        bgCtx.clearRect(0, 0, bgCanvas.width, bgCanvas.height);
+        if (mode === 'demo' && currentFrame) {
+          drawDemoScene(bgCtx, bgCanvas.width, bgCanvas.height, currentFrame, handedness);
+        }
+      }
+    }
+
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -245,10 +311,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     const width = canvas.width;
     const height = canvas.height;
     ctx.clearRect(0, 0, width, height);
-
-    if (mode === 'demo' && currentFrame) {
-      drawDemoScene(ctx, width, height, currentFrame, handedness);
-    }
 
     const trailFrames: FrameKinematics[] = [];
     if (frames.length > 0) {
@@ -282,6 +344,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       proGhostOpacity: ghostOpacity,
       emphasizedPathCoach: ghostCoach,
       activeStrokeProgress,
+      useWebGLGhost3D: webglActive,
     });
   }, [
     mode,
@@ -303,6 +366,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     ghostOpacity,
     ghostCoach,
     activeStrokeProgress,
+    webglActive,
   ]);
 
   const getNormCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -438,7 +502,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         </div>
 
         <div className="ghost-inline-group" role="group" aria-label="Pro Ghost Overlay">
-          <span className="ghost-inline-label">Ghost</span>
+          <span className="ghost-inline-label">3D Ghost</span>
           <button
             type="button"
             className={`ghost-pill-sm ${ghostCoach === null ? 'is-active' : ''}`}
@@ -466,7 +530,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         </div>
       </div>
 
-      {/* Hero Video + Canvas Viewport */}
+      {/* Hero Video + Real WebGL 3D Ghost + 2D Biomechanics Viewport */}
       <div
         className={`viewport-frame ${isDraggingFile ? 'is-drag-over' : ''}`}
         onDragOver={(e) => {
@@ -476,7 +540,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         onDragLeave={() => setIsDraggingFile(false)}
         onDrop={handleDrop}
       >
-        {mode === 'upload' && uploadedUrl && (
+        {mode === 'upload' && uploadedUrl ? (
           <video
             ref={videoRef}
             src={uploadedUrl}
@@ -486,7 +550,24 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             className="stage-video"
             onLoadedMetadata={onVideoLoadedMetadata}
           />
+        ) : (
+          <canvas
+            ref={demoBgCanvasRef}
+            width={960}
+            height={540}
+            className="stage-demo-bg-canvas"
+            aria-hidden="true"
+          />
         )}
+
+        <canvas
+          ref={glCanvasRef}
+          id="pro-ghost-3d-canvas"
+          width={960}
+          height={540}
+          className="stage-canvas-3d"
+          aria-hidden="true"
+        />
 
         <canvas
           ref={canvasRef}
