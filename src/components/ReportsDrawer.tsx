@@ -158,7 +158,7 @@ export const ReportsDrawer: React.FC<ReportsDrawerProps> = ({
                 <h3>No Saved Reports Yet</h3>
                 <p>
                   Analyze a video clip and click <strong>Save Coaching Report</strong> to archive a
-                  player&apos;s biomechanical rating and drills here.
+                  player&apos;s biomechanical rating and summary here.
                 </p>
               </div>
             ) : (

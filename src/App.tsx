@@ -53,17 +53,17 @@ type AnnotationAction =
   | { kind: 'angle'; id: string };
 
 export const App: React.FC = () => {
-  const [mode, setMode] = useState<'demo' | 'upload'>('demo');
+  const [mode, setMode] = useState<'idle' | 'demo' | 'upload'>('idle');
   const [activeDemoId, setActiveDemoId] = useState<DemoClipMeta['id']>('pro-forehand');
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
-  const [clipName, setClipName] = useState<string>(DEMO_CLIPS[0].title);
+  const [clipName, setClipName] = useState<string>('');
   const [strokeType, setStrokeType] = useState<StrokeType>('forehand');
   const [handedness, setHandedness] = useState<Handedness>('right');
 
   // Playback state
   const [currentTimeSec, setCurrentTimeSec] = useState<number>(0);
-  const [durationSec, setDurationSec] = useState<number>(DEMO_CLIPS[0].durationSec);
-  const [isPlaying, setIsPlaying] = useState<boolean>(true);
+  const [durationSec, setDurationSec] = useState<number>(0);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playbackRate, setPlaybackRate] = useState<number>(0.5);
   const [selectedMovePhase, setSelectedMovePhase] = useState<'load' | 'impact' | 'finish' | null>(
     null
@@ -76,16 +76,15 @@ export const App: React.FC = () => {
   const [scanProgress, setScanProgress] = useState<number>(0);
   const [trackerStatus, setTrackerStatus] = useState<TrackerStatus>('idle');
 
-  // Multi-agent backend council + Pro Ghost state
+  // Multi-agent backend council + Pro Ghost state (Ghost OFF by default on open)
   const [multiAgent, setMultiAgent] = useState<MultiAgentAnalysisResponse | null>(null);
   const [isCouncilRunning, setIsCouncilRunning] = useState<boolean>(false);
   const [councilError, setCouncilError] = useState<string | null>(null);
   const [activeCoachFilter, setActiveCoachFilter] = useState<
     'consensus' | Exclude<CoachId, 'mouratoglou'>
   >('consensus');
-  const [ghostCoach, setGhostCoach] = useState<ProCoachId | null>('federer');
+  const [ghostCoach, setGhostCoach] = useState<ProCoachId | null>(null);
   const [activeGhostFrame, setActiveGhostFrame] = useState<ProGhostSample | null>(null);
-  const [debateTrigger, setDebateTrigger] = useState<number>(0);
 
   // Clean, uncluttered default canvas layers (secondary boxes off until user enables in Tools!)
   const [overlayOptions, setOverlayOptions] = useState<OverlayOptions>({
@@ -155,7 +154,7 @@ export const App: React.FC = () => {
     [activeDemoId, handedness]
   );
 
-  const rawFrames = mode === 'demo' ? demoFrames : uploadedFrames;
+  const rawFrames = mode === 'demo' ? demoFrames : mode === 'upload' ? uploadedFrames : [];
   const manualAnnotationsCount = customDots.length + customLines.length + customAngles.length;
 
   useEffect(() => {
@@ -190,7 +189,7 @@ export const App: React.FC = () => {
       });
 
     return () => controller.abort();
-  }, [rawFrames, strokeType, handedness, clipName, debateTrigger]);
+  }, [rawFrames, strokeType, handedness, clipName]);
 
   const activeFrames = useMemo(() => {
     if (
@@ -472,11 +471,6 @@ export const App: React.FC = () => {
     setSelectedMovePhase(phaseId);
   };
 
-  const handleJumpFromDebate = (t: number) => {
-    setIsPlaying(false);
-    handleTimeChange(t);
-  };
-
   const handleTogglePlay = () => {
     setIsPlaying((prev) => {
       if (!prev) setSelectedMovePhase(null);
@@ -720,11 +714,11 @@ export const App: React.FC = () => {
         />
 
         <RatingPanel
+          hasClip={mode !== 'idle'}
           evaluation={evaluation}
           multiAgent={multiAgent}
           isCouncilRunning={isCouncilRunning}
           councilError={councilError}
-          activeCoachFilter={activeCoachFilter}
           onSelectCoachFilter={setActiveCoachFilter}
           ghostCoach={ghostCoach}
           onSelectGhostCoach={setGhostCoach}
@@ -735,8 +729,6 @@ export const App: React.FC = () => {
           isPlaying={isPlaying}
           selectedMovePhase={selectedMovePhase}
           onSelectMovePhase={handleSelectMovePhase}
-          onJumpToTime={handleJumpFromDebate}
-          onRerunDebate={() => setDebateTrigger((n) => n + 1)}
           playerName={playerName}
           onPlayerNameChange={setPlayerName}
           coachNotes={coachNotes}

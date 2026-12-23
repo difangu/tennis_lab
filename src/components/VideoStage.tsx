@@ -48,7 +48,7 @@ import {
 import { ProGhost3DEngine } from '../engine/proGhost3D';
 
 interface VideoStageProps {
-  mode: 'demo' | 'upload';
+  mode: 'idle' | 'demo' | 'upload';
   activeDemoId: DemoClipMeta['id'];
   onSelectDemo: (id: DemoClipMeta['id']) => void;
   uploadedUrl: string | null;
@@ -186,7 +186,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const [webglActive, setWebglActive] = useState(false);
   const [glModelTick, setGlModelTick] = useState(0);
 
-  const [swingPathMode, setSwingPathMode] = useState<'all' | 'active' | 'off'>('all');
+  const [swingPathMode, setSwingPathMode] = useState<'all' | 'active' | 'off'>('active');
   const [azimuthOffsetDeg, setAzimuthOffsetDeg] = useState<number>(0);
   const [ghostOpacity, setGhostOpacity] = useState<number>(0.72);
 
@@ -234,13 +234,13 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   );
 
   const proSwingPaths = useMemo(() => {
-    if (swingPathMode === 'off') return [];
+    if (mode === 'idle' || swingPathMode === 'off') return [];
     const list: ProCoachId[] =
       swingPathMode === 'all' ? PRO_COACH_ORDER : ghostCoach ? [ghostCoach] : [];
     return list.map((cid) =>
       sampleProSwingPath(cid, strokeType, handedness, cameraReg, azimuthOffsetDeg)
     );
-  }, [swingPathMode, ghostCoach, strokeType, handedness, cameraReg, azimuthOffsetDeg]);
+  }, [mode, swingPathMode, ghostCoach, strokeType, handedness, cameraReg, azimuthOffsetDeg]);
 
   const activeStrokeProgress = useMemo(
     () => warpVideoTimeToStrokeProgress(currentTimeSec, cameraReg),
@@ -248,7 +248,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   );
 
   const proGhostFrame = useMemo(() => {
-    if (!ghostCoach) return null;
+    if (mode === 'idle' || !ghostCoach) return null;
     return sampleProGhostFrame(
       ghostCoach,
       strokeType,
@@ -257,7 +257,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       cameraReg,
       azimuthOffsetDeg
     );
-  }, [ghostCoach, strokeType, handedness, currentTimeSec, cameraReg, azimuthOffsetDeg]);
+  }, [mode, ghostCoach, strokeType, handedness, currentTimeSec, cameraReg, azimuthOffsetDeg]);
 
   useEffect(() => {
     onGhostFrameUpdate?.(proGhostFrame);
@@ -272,13 +272,14 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       height: 540,
       cameraReg,
       azimuthOffsetDeg,
-      ghostFrame: proGhostFrame,
+      ghostFrame: mode === 'idle' ? null : proGhostFrame,
       ghostOpacity,
-      swingPaths: proSwingPaths,
+      swingPaths: mode === 'idle' ? [] : proSwingPaths,
       activeStrokeProgress,
       emphasizedCoach: ghostCoach,
     });
   }, [
+    mode,
     webglActive,
     glModelTick,
     cameraReg,
@@ -311,6 +312,8 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     const width = canvas.width;
     const height = canvas.height;
     ctx.clearRect(0, 0, width, height);
+
+    if (mode === 'idle') return;
 
     const trailFrames: FrameKinematics[] = [];
     if (frames.length > 0) {
@@ -466,14 +469,19 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             id="clip-source-select"
             aria-label="Select video clip"
             className="clip-select"
-            value={mode === 'demo' ? activeDemoId : '__uploaded__'}
+            value={mode === 'demo' ? activeDemoId : mode === 'upload' ? '__uploaded__' : '__idle__'}
             onChange={(e) => {
               const val = e.target.value;
-              if (val !== '__uploaded__') {
+              if (val !== '__uploaded__' && val !== '__idle__') {
                 onSelectDemo(val as DemoClipMeta['id']);
               }
             }}
           >
+            {mode === 'idle' && (
+              <option value="__idle__" disabled>
+                Select sample clip…
+              </option>
+            )}
             {DEMO_CLIPS.map((demo) => (
               <option key={demo.id} value={demo.id}>
                 {demo.title}
@@ -579,8 +587,63 @@ export const VideoStage: React.FC<VideoStageProps> = ({
           onPointerUp={handlePointerUp}
         />
 
+        {/* General Static StrokeLab Logo when app opens before a clip is loaded */}
+        {mode === 'idle' && (
+          <div id="stage-static-logo" className="stage-idle-logo" aria-label="StrokeLab">
+            <svg
+              viewBox="0 0 120 120"
+              className="stage-idle-emblem"
+              role="img"
+              aria-label="StrokeLab Tennis Emblem"
+            >
+              <defs>
+                <linearGradient id="idleCourtRing" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.85" />
+                  <stop offset="100%" stopColor="#D4F032" stopOpacity="0.9" />
+                </linearGradient>
+                <radialGradient id="idleCourtGlow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#162A42" stopOpacity="0.95" />
+                  <stop offset="100%" stopColor="#0B121C" stopOpacity="0.95" />
+                </radialGradient>
+              </defs>
+              {/* Outer court ring */}
+              <circle cx="60" cy="60" r="54" fill="url(#idleCourtGlow)" stroke="url(#idleCourtRing)" strokeWidth="2.5" />
+              {/* Subtle court baseline & net geometry */}
+              <line x1="20" y1="60" x2="100" y2="60" stroke="#38BDF8" strokeOpacity="0.28" strokeWidth="1.4" strokeDasharray="3 3" />
+              <rect x="26" y="34" width="68" height="52" rx="4" fill="none" stroke="#38BDF8" strokeOpacity="0.22" strokeWidth="1.2" />
+              {/* Clean static motion arc */}
+              <path
+                d="M 27 81 Q 56 34 91 40"
+                fill="none"
+                stroke="#38BDF8"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeOpacity="0.78"
+              />
+              {/* Static tennis ball emblem */}
+              <circle cx="60" cy="60" r="19" fill="#D4F032" stroke="#0B1017" strokeWidth="2.2" />
+              <path
+                d="M 46 47 C 54 54, 54 66, 46 73"
+                fill="none"
+                stroke="#0B1017"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              />
+              <path
+                d="M 74 47 C 66 54, 66 66, 74 73"
+                fill="none"
+                stroke="#0B1017"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              />
+            </svg>
+            <div className="stage-idle-wordmark">StrokeLab</div>
+            <p className="stage-idle-sub">Drop video or click Upload</p>
+          </div>
+        )}
+
         {/* Live Per-Frame Dynamic Form Rating HUD (Top-Left) */}
-        {currentFrameRating && (
+        {mode !== 'idle' && currentFrameRating && (
           <div
             id="live-frame-rating-hud"
             className="frame-rating-hud"
@@ -604,20 +667,22 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         )}
 
         {/* Minimal Floating Timecode (and Re-Scan only for uploaded clips) */}
-        <div className="viewport-hud-minimal">
-          {mode === 'upload' && (
-            <button
-              type="button"
-              className="hud-action-btn"
-              onClick={onRescanVideo}
-              disabled={isScanning}
-            >
-              <RefreshCw size={12} className={isScanning ? 'spin' : ''} />
-              <span>{isScanning ? `${scanProgress}%` : 'Re-Scan'}</span>
-            </button>
-          )}
-          <div className="hud-timecode">{formatTime(currentTimeSec)}</div>
-        </div>
+        {mode !== 'idle' && (
+          <div className="viewport-hud-minimal">
+            {mode === 'upload' && (
+              <button
+                type="button"
+                className="hud-action-btn"
+                onClick={onRescanVideo}
+                disabled={isScanning}
+              >
+                <RefreshCw size={12} className={isScanning ? 'spin' : ''} />
+                <span>{isScanning ? `${scanProgress}%` : 'Re-Scan'}</span>
+              </button>
+            )}
+            <div className="hud-timecode">{formatTime(currentTimeSec)}</div>
+          </div>
+        )}
 
         {activeTool !== 'select' && (
           <div className="viewport-tool-hint">
@@ -752,6 +817,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             max={Math.max(0.1, durationSec)}
             step={0.01}
             value={Math.min(durationSec, currentTimeSec)}
+            disabled={mode === 'idle'}
             onChange={(e) => onTimeChange(Number(e.target.value))}
             className="scrubber-input"
             aria-label="Timeline"
@@ -764,6 +830,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               id="btn-step-back"
               type="button"
               className="icon-btn"
+              disabled={mode === 'idle'}
               onClick={() => onStepFrame(-1)}
               aria-label="Previous frame"
             >
@@ -773,6 +840,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               id="btn-play-pause"
               type="button"
               className="play-btn"
+              disabled={mode === 'idle'}
               onClick={onTogglePlay}
               aria-label={isPlaying ? 'Pause' : 'Play'}
             >
@@ -783,6 +851,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               id="btn-step-forward"
               type="button"
               className="icon-btn"
+              disabled={mode === 'idle'}
               onClick={() => onStepFrame(1)}
               aria-label="Next frame"
             >

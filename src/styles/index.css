@@ -2922,3 +2922,87 @@ button {
 .live-frame-pill strong {
   font-size: 0.78rem;
 }
+
+/* Centered General Static Logo State (Initial Open) */
+.stage-idle-logo {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 48%, rgba(22, 42, 66, 0.55) 0%, rgba(9, 14, 21, 0.96) 72%);
+}
+
+.stage-idle-emblem {
+  width: 96px;
+  height: 96px;
+  display: block;
+}
+
+.stage-idle-wordmark {
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.stage-idle-sub {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+/* Concise Coach Summary Card (Replaces Coach Debate Accordion) */
+.coach-summary-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.coach-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.coach-summary-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.coach-summary-tag {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--accent-cyan);
+}
+
+.coach-summary-text {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.48;
+  color: var(--text-primary);
+}
+
+.play-btn:disabled,
+.icon-btn:disabled,
+.scrubber-input:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+

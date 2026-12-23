@@ -197,10 +197,10 @@ export function runMultiAgentCoachingCouncil({
 
   const executiveSummary =
     finalRating >= 8.0
-      ? `All four coaches scored every pillar (${minCoachScore.toFixed(1)}–${maxCoachScore.toFixed(1)}/10 overall), with the widest debate on ${mostContestedPillar.label} (${mostContestedPillar.spread.toFixed(1)} pt spread). My final arbitrated judgement is ${finalRating.toFixed(1)}/10 — anchored by ${strongestPillar.label} (${strongestPillar.score.toFixed(1)}/10), with ${leadCoach.name} leading our refinement on ${topFixPillar.label} (${topFixPillar.score.toFixed(1)}/10).`
+      ? `Strong ${strongestPillar.label.toLowerCase()} (${strongestPillar.score.toFixed(1)}/10) anchors a ${finalRating.toFixed(1)}/10 stroke across the council. Next gain: refine ${topFixPillar.label.toLowerCase()} (${topFixPillar.score.toFixed(1)}/10 · ${topFixPillar.measured}).`
       : finalRating >= 6.5
-        ? `After arbitrating all 6 pillars across our 4 coaches (${minCoachScore.toFixed(1)}–${maxCoachScore.toFixed(1)}/10 overall), my final rating is ${finalRating.toFixed(1)}/10. Strongest pillar is ${strongestPillar.label} (${strongestPillar.score.toFixed(1)}/10); I am ruling with ${leadCoach.name} on ${topFixPillar.label} (${topFixPillar.score.toFixed(1)}/10) as Priority #1.`
-        : `All four coaches graded every pillar and converged on major kinetic leaks (${minCoachScore.toFixed(1)}–${maxCoachScore.toFixed(1)}/10 overall), bringing my final arbitrated score to ${finalRating.toFixed(1)}/10. Follow ${leadCoach.name}'s Priority #1 call on ${topFixPillar.label} (${topFixPillar.score.toFixed(1)}/10) first, then address ${secondFixPillar ? `${secondFixPillar.label} (${secondFixPillar.score.toFixed(1)}/10)` : 'swing acceleration'}.`;
+        ? `Solid ${strongestPillar.label.toLowerCase()} (${strongestPillar.score.toFixed(1)}/10) with clear upside at ${finalRating.toFixed(1)}/10. Priority focus: ${topFixPillar.label.toLowerCase()} (${topFixPillar.score.toFixed(1)}/10 · ${topFixPillar.measured} vs. ${topFixPillar.benchmark}).`
+        : `Early kinetic leaks cap this clip at ${finalRating.toFixed(1)}/10 despite ${strongestPillar.label.toLowerCase()} (${strongestPillar.score.toFixed(1)}/10). Fix ${topFixPillar.label.toLowerCase()} (${topFixPillar.score.toFixed(1)}/10 · ${topFixPillar.measured}) first${secondFixPillar ? `, then ${secondFixPillar.label.toLowerCase()} (${secondFixPillar.score.toFixed(1)}/10)` : ''}.`;
 
   // Unified strengths, corrections, and drills grounded in Mouratoglou's arbitrated pillar scores
   const strengths = arbitratedPillars
