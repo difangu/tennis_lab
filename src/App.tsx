@@ -23,7 +23,6 @@ import {
 } from './engine/biomechanics';
 import { DEMO_CLIPS, generateDemoTimeline } from './engine/demoClips';
 import { poseTracker, type TrackerStatus } from './engine/poseTracker';
-import type { ProCoachId, ProGhostSample } from './engine/proGhostModels';
 import { runBackendMultiAgentAnalysis } from './lib/multiAgentClient';
 import {
   deleteCoachingReport,
@@ -76,15 +75,13 @@ export const App: React.FC = () => {
   const [scanProgress, setScanProgress] = useState<number>(0);
   const [trackerStatus, setTrackerStatus] = useState<TrackerStatus>('idle');
 
-  // Multi-agent backend council + Pro Ghost state (Ghost OFF by default on open)
+  // Multi-agent backend council state
   const [multiAgent, setMultiAgent] = useState<MultiAgentAnalysisResponse | null>(null);
   const [isCouncilRunning, setIsCouncilRunning] = useState<boolean>(false);
   const [councilError, setCouncilError] = useState<string | null>(null);
   const [activeCoachFilter, setActiveCoachFilter] = useState<
     'consensus' | Exclude<CoachId, 'mouratoglou'>
   >('consensus');
-  const [ghostCoach, setGhostCoach] = useState<ProCoachId | null>(null);
-  const [activeGhostFrame, setActiveGhostFrame] = useState<ProGhostSample | null>(null);
 
   // Clean, uncluttered default canvas layers (secondary boxes off until user enables in Tools!)
   const [overlayOptions, setOverlayOptions] = useState<OverlayOptions>({
@@ -708,9 +705,6 @@ export const App: React.FC = () => {
           agentOverlayLines={agentOverlayLines}
           agentOverlayDots={agentOverlayDots}
           activeCoachFilter={activeCoachFilter}
-          ghostCoach={ghostCoach}
-          onSelectGhostCoach={setGhostCoach}
-          onGhostFrameUpdate={setActiveGhostFrame}
         />
 
         <RatingPanel
@@ -719,11 +713,8 @@ export const App: React.FC = () => {
           multiAgent={multiAgent}
           isCouncilRunning={isCouncilRunning}
           councilError={councilError}
+          activeCoachFilter={activeCoachFilter}
           onSelectCoachFilter={setActiveCoachFilter}
-          ghostCoach={ghostCoach}
-          onSelectGhostCoach={setGhostCoach}
-          activeGhostFrame={activeGhostFrame}
-          currentFrame={currentFrame}
           currentFrameRating={currentFrameRating}
           currentTimeSec={currentTimeSec}
           isPlaying={isPlaying}

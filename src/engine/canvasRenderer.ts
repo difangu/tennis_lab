@@ -10,8 +10,6 @@ import type {
   OverlayOptions,
 } from '../types';
 import { getSkeletonSegments, LM } from './biomechanics';
-import type { ProCoachId, ProGhostSample, ProSwingPathSample } from './proGhostModels';
-import { renderProGhostBody, renderProSwingPaths } from './proGhostRenderer';
 
 interface RenderOverlayParams {
   ctx: CanvasRenderingContext2D;
@@ -30,12 +28,6 @@ interface RenderOverlayParams {
   agentOverlayLines?: AgentOverlayLine[];
   agentOverlayDots?: AgentOverlayDot[];
   activeCoachFilter?: 'consensus' | Exclude<CoachId, 'mouratoglou'>;
-  proSwingPaths?: ProSwingPathSample[];
-  proGhostFrame?: ProGhostSample | null;
-  proGhostOpacity?: number;
-  emphasizedPathCoach?: ProCoachId | null;
-  activeStrokeProgress?: number;
-  useWebGLGhost3D?: boolean;
 }
 
 const SEGMENT_COLORS = {
@@ -128,62 +120,8 @@ export function renderBiomechanicsOverlay({
   agentOverlayLines = [],
   agentOverlayDots = [],
   activeCoachFilter = 'consensus',
-  proSwingPaths = [],
-  proGhostFrame = null,
-  proGhostOpacity = 0.62,
-  emphasizedPathCoach = null,
-  activeStrokeProgress = 0.5,
-  useWebGLGhost3D = false,
 }: RenderOverlayParams): void {
   const toPx = (x: number, y: number) => ({ x: x * width, y: y * height });
-
-  // 0A & 0B. Only draw 2D fallback ghost/swing paths if WebGL 3D engine is unavailable
-  if (!useWebGLGhost3D) {
-    if (proSwingPaths.length > 0) {
-      renderProSwingPaths(
-        ctx,
-        width,
-        height,
-        proSwingPaths,
-        activeStrokeProgress,
-        emphasizedPathCoach
-      );
-    }
-
-    if (proGhostFrame) {
-      renderProGhostBody(ctx, width, height, proGhostFrame, proGhostOpacity);
-    }
-  } else if (proGhostFrame) {
-    // Crisp minimal bottom-left 3D model phase caption pill
-    ctx.save();
-    const shortName = proGhostFrame.coachName.split(' ').pop() ?? proGhostFrame.coachName;
-    const text = `${shortName} 3D · ${proGhostFrame.phaseName}`;
-    ctx.font = '600 11px "Inter", system-ui, sans-serif';
-    const textW = ctx.measureText(text).width;
-    const bx = 14;
-    const by = height - 34;
-    const bw = textW + 28;
-    const bh = 22;
-
-    ctx.fillStyle = 'rgba(10, 15, 22, 0.82)';
-    ctx.strokeStyle = proGhostFrame.color;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(bx, by, bw, bh, 6);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = proGhostFrame.color;
-    ctx.beginPath();
-    ctx.arc(bx + 11, by + bh / 2, 3.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#F8FAFC';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, bx + 20, by + bh / 2 + 0.5);
-    ctx.restore();
-  }
 
   // 1. Velocity-colored Motion Trail (dominant wrist & racket tip)
   if (options.showTrail && trailFrames.length > 1) {

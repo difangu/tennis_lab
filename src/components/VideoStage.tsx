@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ChevronLeft,
@@ -36,16 +36,6 @@ import type {
 import { angleBetween } from '../engine/biomechanics';
 import { renderBiomechanicsOverlay } from '../engine/canvasRenderer';
 import { DEMO_CLIPS, drawDemoScene } from '../engine/demoClips';
-import {
-  estimateCameraRegistration,
-  PRO_COACH_META,
-  sampleProGhostFrame,
-  sampleProSwingPath,
-  warpVideoTimeToStrokeProgress,
-  type ProCoachId,
-  type ProGhostSample,
-} from '../engine/proGhostModels';
-import { ProGhost3DEngine } from '../engine/proGhost3D';
 
 interface VideoStageProps {
   mode: 'idle' | 'demo' | 'upload';
@@ -93,12 +83,7 @@ interface VideoStageProps {
   agentOverlayLines: AgentOverlayLine[];
   agentOverlayDots: AgentOverlayDot[];
   activeCoachFilter: 'consensus' | Exclude<CoachId, 'mouratoglou'>;
-  ghostCoach: ProCoachId | null;
-  onSelectGhostCoach: (coach: ProCoachId | null) => void;
-  onGhostFrameUpdate?: (ghost: ProGhostSample | null) => void;
 }
-
-const PRO_COACH_ORDER: ProCoachId[] = ['federer', 'alcaraz', 'nadal', 'ferrero'];
 
 const DOT_GROUPS = [
   { id: 'racket-tip', label: 'Racket Tip', color: '#EA6A3D' },
@@ -133,7 +118,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   uploadedUrl,
   clipName,
   onUploadFile,
-  strokeType,
   handedness,
   onHandednessChange,
   frames,
@@ -172,23 +156,11 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   agentOverlayLines,
   agentOverlayDots,
   activeCoachFilter,
-  ghostCoach,
-  onSelectGhostCoach,
-  onGhostFrameUpdate,
 }) => {
-  const demoBgCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const glEngineRef = useRef<ProGhost3DEngine | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
-  const [webglActive, setWebglActive] = useState(false);
-  const [glModelTick, setGlModelTick] = useState(0);
-
-  const [swingPathMode, setSwingPathMode] = useState<'all' | 'active' | 'off'>('active');
-  const [azimuthOffsetDeg, setAzimuthOffsetDeg] = useState<number>(0);
-  const [ghostOpacity, setGhostOpacity] = useState<number>(0.72);
 
   const [draftLine, setDraftLine] = useState<{
     x1: number;
@@ -199,111 +171,12 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const [draftAnglePts, setDraftAnglePts] = useState<{ x: number; y: number }[]>([]);
 
   useEffect(() => {
-    setAzimuthOffsetDeg(0);
-  }, [mode, activeDemoId, clipName]);
-
-  useEffect(() => {
     setDraftLine(null);
     setDraftAnglePts([]);
   }, [activeTool]);
 
-  // Mount hardware-accelerated Three.js WebGL 3D Ghost engine
+  // Render Demo Court background (when in demo mode) + 2D Tracking Dots/Lines & Annotations
   useEffect(() => {
-    const glCanvas = glCanvasRef.current;
-    if (!glCanvas) return;
-    let engine: ProGhost3DEngine | null = null;
-    try {
-      engine = new ProGhost3DEngine(glCanvas, () => {
-        setGlModelTick((n) => n + 1);
-      });
-      glEngineRef.current = engine;
-      setWebglActive(true);
-    } catch (err) {
-      console.warn('WebGL 3D Ghost unavailable, falling back to 2D canvas:', err);
-      setWebglActive(false);
-    }
-    return () => {
-      glEngineRef.current = null;
-      engine?.dispose();
-    };
-  }, []);
-
-  const cameraReg = useMemo(
-    () => estimateCameraRegistration(frames, phases, durationSec, handedness),
-    [frames, phases, durationSec, handedness]
-  );
-
-  const proSwingPaths = useMemo(() => {
-    if (mode === 'idle' || swingPathMode === 'off') return [];
-    const list: ProCoachId[] =
-      swingPathMode === 'all' ? PRO_COACH_ORDER : ghostCoach ? [ghostCoach] : [];
-    return list.map((cid) =>
-      sampleProSwingPath(cid, strokeType, handedness, cameraReg, azimuthOffsetDeg)
-    );
-  }, [mode, swingPathMode, ghostCoach, strokeType, handedness, cameraReg, azimuthOffsetDeg]);
-
-  const activeStrokeProgress = useMemo(
-    () => warpVideoTimeToStrokeProgress(currentTimeSec, cameraReg),
-    [currentTimeSec, cameraReg]
-  );
-
-  const proGhostFrame = useMemo(() => {
-    if (mode === 'idle' || !ghostCoach) return null;
-    return sampleProGhostFrame(
-      ghostCoach,
-      strokeType,
-      handedness,
-      currentTimeSec,
-      cameraReg,
-      azimuthOffsetDeg
-    );
-  }, [mode, ghostCoach, strokeType, handedness, currentTimeSec, cameraReg, azimuthOffsetDeg]);
-
-  useEffect(() => {
-    onGhostFrameUpdate?.(proGhostFrame);
-  }, [proGhostFrame, onGhostFrameUpdate]);
-
-  // Render Real 3D Rigged Athlete Model & 3D Volumetric Swing Path Ribbons
-  useEffect(() => {
-    const engine = glEngineRef.current;
-    if (!engine || !webglActive) return;
-    engine.render({
-      width: 960,
-      height: 540,
-      cameraReg,
-      azimuthOffsetDeg,
-      ghostFrame: mode === 'idle' ? null : proGhostFrame,
-      ghostOpacity,
-      swingPaths: mode === 'idle' ? [] : proSwingPaths,
-      activeStrokeProgress,
-      emphasizedCoach: ghostCoach,
-    });
-  }, [
-    mode,
-    webglActive,
-    glModelTick,
-    cameraReg,
-    azimuthOffsetDeg,
-    proGhostFrame,
-    ghostOpacity,
-    proSwingPaths,
-    activeStrokeProgress,
-    ghostCoach,
-  ]);
-
-  // Render Layer 1 (Demo Court background) + Layer 3 (2D Tracking Dots/Lines & Annotations)
-  useEffect(() => {
-    const bgCanvas = demoBgCanvasRef.current;
-    if (bgCanvas) {
-      const bgCtx = bgCanvas.getContext('2d');
-      if (bgCtx) {
-        bgCtx.clearRect(0, 0, bgCanvas.width, bgCanvas.height);
-        if (mode === 'demo' && currentFrame) {
-          drawDemoScene(bgCtx, bgCanvas.width, bgCanvas.height, currentFrame, handedness);
-        }
-      }
-    }
-
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -314,6 +187,10 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     ctx.clearRect(0, 0, width, height);
 
     if (mode === 'idle') return;
+
+    if (mode === 'demo' && currentFrame) {
+      drawDemoScene(ctx, width, height, currentFrame, handedness);
+    }
 
     const trailFrames: FrameKinematics[] = [];
     if (frames.length > 0) {
@@ -342,12 +219,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       agentOverlayLines,
       agentOverlayDots,
       activeCoachFilter,
-      proSwingPaths,
-      proGhostFrame,
-      proGhostOpacity: ghostOpacity,
-      emphasizedPathCoach: ghostCoach,
-      activeStrokeProgress,
-      useWebGLGhost3D: webglActive,
     });
   }, [
     mode,
@@ -364,12 +235,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     agentOverlayLines,
     agentOverlayDots,
     activeCoachFilter,
-    proSwingPaths,
-    proGhostFrame,
-    ghostOpacity,
-    ghostCoach,
-    activeStrokeProgress,
-    webglActive,
   ]);
 
   const getNormCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -508,37 +373,9 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             <span>Upload</span>
           </button>
         </div>
-
-        <div className="ghost-inline-group" role="group" aria-label="Pro Ghost Overlay">
-          <span className="ghost-inline-label">3D Ghost</span>
-          <button
-            type="button"
-            className={`ghost-pill-sm ${ghostCoach === null ? 'is-active' : ''}`}
-            onClick={() => onSelectGhostCoach(null)}
-          >
-            Off
-          </button>
-          {PRO_COACH_ORDER.map((cid) => {
-            const meta = PRO_COACH_META[cid];
-            const isActive = ghostCoach === cid;
-            return (
-              <button
-                key={cid}
-                id={`btn-ghost-${cid}`}
-                type="button"
-                className={`ghost-pill-sm ${isActive ? 'is-active' : ''}`}
-                style={{ borderColor: isActive ? meta.color : undefined }}
-                onClick={() => onSelectGhostCoach(isActive ? null : cid)}
-              >
-                <span className="coach-dot-pip" style={{ backgroundColor: meta.color }} />
-                <span>{meta.shortName}</span>
-              </button>
-            );
-          })}
-        </div>
       </div>
 
-      {/* Hero Video + Real WebGL 3D Ghost + 2D Biomechanics Viewport */}
+      {/* Hero Video + 2D Biomechanics Viewport */}
       <div
         className={`viewport-frame ${isDraggingFile ? 'is-drag-over' : ''}`}
         onDragOver={(e) => {
@@ -548,7 +385,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         onDragLeave={() => setIsDraggingFile(false)}
         onDrop={handleDrop}
       >
-        {mode === 'upload' && uploadedUrl ? (
+        {mode === 'upload' && uploadedUrl && (
           <video
             ref={videoRef}
             src={uploadedUrl}
@@ -558,24 +395,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             className="stage-video"
             onLoadedMetadata={onVideoLoadedMetadata}
           />
-        ) : (
-          <canvas
-            ref={demoBgCanvasRef}
-            width={960}
-            height={540}
-            className="stage-demo-bg-canvas"
-            aria-hidden="true"
-          />
         )}
-
-        <canvas
-          ref={glCanvasRef}
-          id="pro-ghost-3d-canvas"
-          width={960}
-          height={540}
-          className="stage-canvas-3d"
-          aria-hidden="true"
-        />
 
         <canvas
           ref={canvasRef}
@@ -889,37 +709,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       {toolsOpen && (
         <div className="tools-drawer" aria-label="Overlay and drawing settings">
           <div className="tools-row">
-            <span className="tools-k">Swing Paths</span>
-            <div className="toggle-chips">
-              <button
-                id="btn-paths-all"
-                type="button"
-                className={`chip-toggle ${swingPathMode === 'all' ? 'is-on' : ''}`}
-                onClick={() => setSwingPathMode('all')}
-              >
-                All 4
-              </button>
-              <button
-                id="btn-paths-active"
-                type="button"
-                className={`chip-toggle ${swingPathMode === 'active' ? 'is-on' : ''}`}
-                onClick={() => setSwingPathMode('active')}
-              >
-                Ghost Only
-              </button>
-              <button
-                id="btn-paths-off"
-                type="button"
-                className={`chip-toggle ${swingPathMode === 'off' ? 'is-on' : ''}`}
-                onClick={() => setSwingPathMode('off')}
-              >
-                Off
-              </button>
-            </div>
-
-            <span className="tools-k" style={{ minWidth: 'auto', marginLeft: 8 }}>
-              Hand
-            </span>
+            <span className="tools-k">Hand</span>
             <div className="toggle-chips" style={{ flex: 'none' }}>
               <button
                 type="button"
@@ -935,47 +725,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               >
                 LH
               </button>
-            </div>
-          </div>
-
-          <div className="tools-row">
-            <span className="tools-k">Ghost Fit</span>
-            <div className="ghost-sliders-group">
-              <label className="ghost-slider-field">
-                <span>Angle</span>
-                <input
-                  type="range"
-                  min={-90}
-                  max={90}
-                  step={1}
-                  value={azimuthOffsetDeg}
-                  onChange={(e) => setAzimuthOffsetDeg(Number(e.target.value))}
-                />
-                <span className="ghost-slider-val">
-                  {Math.round(cameraReg.autoAzimuthDeg + azimuthOffsetDeg)}°
-                </span>
-              </label>
-              {azimuthOffsetDeg !== 0 && (
-                <button
-                  type="button"
-                  className="ghost-reset-btn"
-                  onClick={() => setAzimuthOffsetDeg(0)}
-                >
-                  Auto
-                </button>
-              )}
-              <label className="ghost-slider-field">
-                <span>Opacity</span>
-                <input
-                  type="range"
-                  min={25}
-                  max={90}
-                  step={1}
-                  value={Math.round(ghostOpacity * 100)}
-                  onChange={(e) => setGhostOpacity(Number(e.target.value) / 100)}
-                />
-                <span className="ghost-slider-val">{Math.round(ghostOpacity * 100)}%</span>
-              </label>
             </div>
           </div>
 

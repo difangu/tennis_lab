@@ -11,12 +11,10 @@ import type {
   BiomechanicsEvaluation,
   CoachId,
   FrameFormRating,
-  FrameKinematics,
   MoveInsight,
   MultiAgentAnalysisResponse,
 } from '../types';
 import { getStandaloneUrl } from '../lib/firebase';
-import { PRO_COACH_META, type ProCoachId, type ProGhostSample } from '../engine/proGhostModels';
 
 interface RatingPanelProps {
   hasClip: boolean;
@@ -24,11 +22,8 @@ interface RatingPanelProps {
   multiAgent: MultiAgentAnalysisResponse | null;
   isCouncilRunning: boolean;
   councilError: string | null;
+  activeCoachFilter: 'consensus' | Exclude<CoachId, 'mouratoglou'>;
   onSelectCoachFilter: (filter: 'consensus' | Exclude<CoachId, 'mouratoglou'>) => void;
-  ghostCoach: ProCoachId | null;
-  onSelectGhostCoach: (coach: ProCoachId | null) => void;
-  activeGhostFrame: ProGhostSample | null;
-  currentFrame: FrameKinematics | null;
   currentFrameRating: FrameFormRating | null;
   currentTimeSec: number;
   isPlaying: boolean;
@@ -91,11 +86,8 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
   multiAgent,
   isCouncilRunning,
   councilError,
+  activeCoachFilter,
   onSelectCoachFilter,
-  ghostCoach,
-  onSelectGhostCoach,
-  activeGhostFrame,
-  currentFrame,
   currentFrameRating,
   currentTimeSec,
   isPlaying,
@@ -156,10 +148,6 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
     }
     return null;
   }, [hasClip, moveInsights, selectedMovePhase, isPlaying, currentTimeSec]);
-
-  const liveMinKnee = currentFrame
-    ? Math.min(currentFrame.angles.leftKnee, currentFrame.angles.rightKnee)
-    : null;
 
   const summaryText = useMemo(() => {
     if (!hasClip) return 'Upload a video or pick a sample clip to analyze.';
@@ -231,18 +219,15 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
         {hasClip && multiAgent && (
           <div className="hero-council-strip" aria-label="Coach ratings">
             {multiAgent.agents.map((coach) => {
-              const active = ghostCoach === coach.id;
+              const active = activeCoachFilter === coach.id;
               return (
                 <button
                   key={coach.id}
                   type="button"
                   className={`hero-coach-pill ${active ? 'is-active' : ''}`}
                   style={{ borderColor: active ? coach.accent : undefined }}
-                  onClick={() => {
-                    onSelectGhostCoach(active ? null : coach.id);
-                    onSelectCoachFilter(active ? 'consensus' : coach.id);
-                  }}
-                  title={`Overlay ${coach.name} (${coach.rating.toFixed(1)}/10)`}
+                  onClick={() => onSelectCoachFilter(active ? 'consensus' : coach.id)}
+                  title={`${coach.name}: ${coach.rating.toFixed(1)}/10`}
                 >
                   <span className="coach-dot-pip" style={{ backgroundColor: coach.accent }} />
                   <span className="hero-coach-name">{coach.name.split(' ').slice(-1)[0]}</span>
@@ -300,29 +285,6 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
               </div>
 
               <p className="move-cue-text">{activeMove.cue}</p>
-
-              {activeGhostFrame && currentFrame && liveMinKnee !== null && (
-                <div className="move-ghost-delta">
-                  <span>vs {PRO_COACH_META[activeGhostFrame.coachId].shortName}:</span>
-                  <span>
-                    Elbow{' '}
-                    <strong>
-                      {Math.round(currentFrame.angles.domElbow - activeGhostFrame.angles.domElbow) >=
-                      0
-                        ? '+'
-                        : ''}
-                      {Math.round(currentFrame.angles.domElbow - activeGhostFrame.angles.domElbow)}°
-                    </strong>
-                  </span>
-                  <span>
-                    Knee{' '}
-                    <strong>
-                      {Math.round(liveMinKnee - activeGhostFrame.angles.minKnee) >= 0 ? '+' : ''}
-                      {Math.round(liveMinKnee - activeGhostFrame.angles.minKnee)}°
-                    </strong>
-                  </span>
-                </div>
-              )}
             </div>
           ) : (
             <p className="move-quiet-hint">Pause or pick a move to inspect this clip</p>
