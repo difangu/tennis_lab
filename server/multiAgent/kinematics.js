@@ -279,6 +279,70 @@ export function extractClipBiomechanics(frames, strokeType, handedness) {
     })
   );
 
+  // Literature-grounded groundstroke metrics (Elliott/Reid/Crespo, Knudson BIOMEC, Kibler Kinetic Chain)
+  const shoulderWidths = contactWindow.map((f) => {
+    const ls = f.landmarks[LM.LEFT_SHOULDER];
+    const rs = f.landmarks[LM.RIGHT_SHOULDER];
+    return ls && rs ? Math.max(0.06, Math.hypot(rs.x - ls.x, rs.y - ls.y)) : 0.16;
+  });
+  const avgShoulderW =
+    shoulderWidths.reduce((a, b) => a + b, 0) / Math.max(1, shoulderWidths.length);
+
+  // Auto-detect 2-Handed vs 1-Handed Backhand from contact-window wrist separation
+  const wristGaps = contactWindow.map((f) => {
+    const lw = f.landmarks[LM.LEFT_WRIST];
+    const rw = f.landmarks[LM.RIGHT_WRIST];
+    return lw && rw ? Math.hypot(rw.x - lw.x, rw.y - lw.y) / avgShoulderW : 1.0;
+  });
+  const avgWristGapRatio = wristGaps.reduce((a, b) => a + b, 0) / Math.max(1, wristGaps.length);
+  const backhandStyle =
+    strokeType === 'backhand' ? (avgWristGapRatio <= 0.82 ? '2HBH' : '1HBH') : null;
+
+  // Contact spacing ratio: camera-angle-invariant clearance (max of hip-to-wrist & shoulder-to-wrist lever)
+  const spacingRatios = contactWindow.map((f) => {
+    const dw = f.landmarks[domWIdx];
+    const ds = f.landmarks[domSIdx];
+    if (!dw) return 1.25;
+    const hipDist = Math.hypot(dw.x - f.hipCenter.x, (dw.y - f.hipCenter.y) * 0.45);
+    const shoulderLever = ds ? Math.hypot(dw.x - ds.x, dw.y - ds.y) : hipDist;
+    return Math.max(hipDist, shoulderLever) / avgShoulderW;
+  });
+  const contactSpacingRatio =
+    spacingRatios.reduce((a, b) => a + b, 0) / Math.max(1, spacingRatios.length);
+
+  // Proximal-to-distal sequencing: load->impact lead delay, late acceleration burst, & racket-drop slot
+  const seqDelaySec = Math.max(0, impactFrame.timeSec - loadFrame.timeSec);
+  const loadWristSpeed = Math.max(0.35, loadFrame.wristSpeed);
+  const kineticAccelRatio = clamp(peakWristSpeed / loadWristSpeed, 0.5, 12.0);
+  const slotWindow = frames.slice(Math.max(0, loadIdx), Math.min(frames.length, impactIdx + 1));
+  const maxSlotWristY = Math.max(...slotWindow.map((f) => f.domWrist.y));
+  const torsoH = Math.max(
+    0.1,
+    Math.abs(
+      impactFrame.hipCenter.y -
+        ((impactFrame.landmarks[LM.LEFT_SHOULDER]?.y ?? 0.35) +
+          (impactFrame.landmarks[LM.RIGHT_SHOULDER]?.y ?? 0.35)) /
+          2
+    )
+  );
+  const slotDropRatio = Math.max(0, (maxSlotWristY - impactFrame.domWrist.y) / torsoH);
+
+  // Low-to-high swing trajectory angle into contact (degrees upward)
+  const horizSpeeds = contactWindow.map((f) => {
+    const vSq = f.wristSpeed * f.wristSpeed - f.wristVerticalVel * f.wristVerticalVel;
+    return Math.sqrt(Math.max(0.04, vSq));
+  });
+  const avgHorizSpeed = horizSpeeds.reduce((a, b) => a + b, 0) / Math.max(1, horizSpeeds.length);
+  const swingArcDeg = clamp(
+    (Math.atan2(Math.max(0, upwardWhipVel), Math.max(0.4, avgHorizSpeed)) * 180) / Math.PI,
+    0,
+    75
+  );
+
+  // Follow-through & recovery balance at finishFrame
+  const finishTrunkLean = finishFrame.angles.trunkLean;
+  const finishStanceRatio = finishFrame.angles.stanceRatio;
+
   // Build 6 stroke-specific pillar scores
   let pillarScores = [];
   if (strokeType === 'serve') {
@@ -452,96 +516,163 @@ export function extractClipBiomechanics(frames, strokeType, handedness) {
       },
     ];
   } else {
-    const kneeLoadScore = rangeScore(minKneeAngle, 114, 140, 32, 32);
-    const coilScore = rangeScore(maxHipShoulderSep, 24, 52, 20, 22);
-    const idealElbowMin = strokeType === 'forehand' ? 124 : 132;
-    const idealElbowMax = strokeType === 'forehand' ? 164 : 172;
-    const elbowScore = rangeScore(avgContactElbow, idealElbowMin, idealElbowMax, 38, 22);
-    const whipBonus = upwardWhipVel > 0.8 ? 0.5 : 0;
-    const swingSpeedScore = Math.min(
-      9.9,
-      Number((rangeScore(peakWristSpeed, 4.4, 13.5, 3.6, 8) + whipBonus).toFixed(1))
+    const isBH = strokeType === 'backhand';
+    const is1H = backhandStyle === '1HBH';
+
+    // Pillar 1: Base, Balance & Ground Reaction Force (Knudson Balance + Opposite Force + SSC)
+    const kneeFlexScore = rangeScore(minKneeAngle, 114, 142, 32, 32);
+    const stanceBaseMin = isBH ? 1.24 : 1.32;
+    const stanceBaseMax = isBH ? 2.05 : 2.15;
+    const stanceBaseScore = rangeScore(avgStanceRatio, stanceBaseMin, stanceBaseMax, 0.52, 0.75);
+    const legDriveScore = rangeScore(legDriveLift, 2.0, 11.5, 2.4, 10);
+    const baseGroundScore = Number(
+      clamp(kneeFlexScore * 0.48 + stanceBaseScore * 0.32 + legDriveScore * 0.2, 1.0, 9.9).toFixed(1)
     );
-    const headPostureScore = Number(
-      (
-        rangeScore(headStability, 78, 99, 32, 10) * 0.65 +
-        rangeScore(avgTrunkLean, 4, 21, 10, 24) * 0.35
+
+    // Pillar 2: Unit Turn & Hip-Shoulder Separation ("X-Factor" Coil — Landlinger / Reid & Elliott)
+    const coilMin = is1H ? 30 : isBH ? 22 : 26;
+    const coilMax = is1H ? 60 : isBH ? 48 : 54;
+    const unitTurnScore = rangeScore(maxHipShoulderSep, coilMin, coilMax, 20, 24);
+
+    // Pillar 3: Kinetic Sequencing & Passive Racket Lag (Kibler Kinetic Chain + Knudson Grip Relaxation)
+    const seqOrderScore =
+      seqDelaySec >= 0.16 && seqDelaySec <= 1.25
+        ? rangeScore(seqDelaySec, 0.24, 0.95, 0.22, 0.65)
+        : rangeScore(seqDelaySec, 0.24, 0.95, 0.24, 0.75);
+    const accelBurstScore = rangeScore(kineticAccelRatio, 2.1, 15.0, 1.6, 8);
+    const slotDropScore = rangeScore(slotDropRatio, 0.16, 0.85, 0.22, 0.8);
+    const whipFloor = rangeScore(peakWristSpeed, isBH ? 3.8 : 4.2, 13.5, 3.2, 8);
+    const kineticSeqScore = Number(
+      clamp(
+        seqOrderScore * 0.32 + accelBurstScore * 0.32 + slotDropScore * 0.18 + whipFloor * 0.18,
+        1.0,
+        9.9
       ).toFixed(1)
     );
-    const stanceScore = rangeScore(avgStanceRatio, 1.32, 2.15, 0.55, 0.75);
+
+    // Pillar 4: Contact Point, Spacing & Lever Structure (Elliott 1989 / Choppin 2011)
+    const idealElbowMin = is1H ? 142 : isBH ? 116 : 126;
+    const idealElbowMax = is1H ? 176 : isBH ? 156 : 168;
+    const leverScore = rangeScore(avgContactElbow, idealElbowMin, idealElbowMax, 36, 22);
+    const idealSpaceMin = is1H ? 1.35 : isBH ? 1.05 : 1.28;
+    const idealSpaceMax = is1H ? 2.05 : isBH ? 1.75 : 1.95;
+    const spacingScore = rangeScore(contactSpacingRatio, idealSpaceMin, idealSpaceMax, 0.48, 0.75);
+    const contactSpacingScore = Number(
+      clamp(leverScore * 0.65 + spacingScore * 0.35, 1.0, 9.9).toFixed(1)
+    );
+
+    // Pillar 5: Low-to-High Swing Trajectory & Spin-Pace Ratio (Elliott/Reid/Crespo)
+    const speedTargetMin = isBH ? 3.9 : 4.4;
+    const rawSpeedScore = rangeScore(peakWristSpeed, speedTargetMin, 13.5, 3.4, 8);
+    const arcAngleScore = rangeScore(swingArcDeg, 16, 44, 18, 28);
+    const swingTrajScore = Number(
+      clamp(rawSpeedScore * 0.62 + arcAngleScore * 0.38, 1.0, 9.9).toFixed(1)
+    );
+
+    // Pillar 6: Quiet Eye, Spine Axis & Follow-Through Recovery
+    const quietEyeScore = rangeScore(headStability, 78, 99, 32, 10);
+    const spineAxisScore = rangeScore(avgTrunkLean, 0, 20, 8, 24);
+    const finishRecoverScore =
+      rangeScore(finishTrunkLean, 0, 22, 8, 24) * 0.55 +
+      rangeScore(finishStanceRatio, 1.2, 2.15, 0.5, 0.8) * 0.45;
+    const headRecoveryScore = Number(
+      clamp(
+        quietEyeScore * 0.48 + spineAxisScore * 0.27 + finishRecoverScore * 0.25,
+        1.0,
+        9.9
+      ).toFixed(1)
+    );
+
+    const bhTag = is1H ? '1HBH' : isBH ? '2HBH' : 'FH';
 
     pillarScores = [
       {
-        key: 'kneeLoad',
-        label: 'Lower-Body Load & Leg Drive',
-        score: kneeLoadScore,
-        measured: `${Math.round(minKneeAngle)}° load (+${legDriveLift.toFixed(1)}% rise)`,
-        benchmark: '114°–140° bend',
-        status: scoreStatus(kneeLoadScore),
+        key: 'baseGroundForce',
+        label: 'Base, Balance & Ground Force',
+        score: baseGroundScore,
+        measured: `${Math.round(minKneeAngle)}° load · ${avgStanceRatio.toFixed(2)}x base`,
+        benchmark: `114°–142° · ${stanceBaseMin}–${stanceBaseMax}x`,
+        status: scoreStatus(baseGroundScore),
         detail:
           minKneeAngle > 146
-            ? 'Legs remain too straight during loading, forcing the arm to manufacture pace alone.'
-            : 'Deep athletic leg coil storing elastic power and driving upward into impact.',
+            ? 'Shallow knee load limits ground-reaction force; load legs first to initiate the chain.'
+            : avgStanceRatio < stanceBaseMin - 0.12
+              ? 'Narrow base reduces stability during rotation; widen feet for stronger court push.'
+              : isBH
+                ? 'Grounded neutral/closed base loading legs cleanly for linear and rotational transfer.'
+                : 'Wide athletic base and deep knee flexion channeling ground force up into the stroke.',
       },
       {
-        key: 'kineticCoil',
-        label: 'Kinetic Chain & X-Factor Coil',
-        score: coilScore,
-        measured: `${Math.round(maxHipShoulderSep)}° separation`,
-        benchmark: '24°–52° coil',
-        status: scoreStatus(coilScore),
+        key: 'unitTurnCoil',
+        label: 'Unit Turn & X-Factor Coil',
+        score: unitTurnScore,
+        measured: `${Math.round(maxHipShoulderSep)}° separation (${bhTag})`,
+        benchmark: `${coilMin}°–${coilMax}° ${bhTag} coil`,
+        status: scoreStatus(unitTurnScore),
         detail:
-          maxHipShoulderSep < 22
-            ? 'Hips and shoulders rotate together as one block, leaking core rotational torque.'
-            : 'Distinct hip-to-shoulder unit turn coiling torso energy cleanly before uncoiling.',
+          maxHipShoulderSep < coilMin - 4
+            ? is1H
+              ? 'Insufficient sideways shoulder coil for a 1-handed backhand; turn chest deeper before forward drive.'
+              : 'Hips and shoulders rotate together as one block, leaking elastic oblique torque.'
+            : is1H
+              ? 'Deep sideways shoulder coil storing strong elastic torso stretch for a clean 1HBH drive.'
+              : 'Distinct hip-before-shoulder X-factor coil pre-stretching core muscles before release.',
       },
       {
-        key: 'armLeverage',
-        label: 'Hitting Arm & Contact Leverage',
-        score: elbowScore,
-        measured: `${Math.round(avgContactElbow)}° at contact`,
-        benchmark: `${idealElbowMin}°–${idealElbowMax}° leverage`,
-        status: scoreStatus(elbowScore),
+        key: 'kineticSequencing',
+        label: 'Kinetic Sequencing & Racket Lag',
+        score: kineticSeqScore,
+        measured: `${kineticAccelRatio.toFixed(1)}x whip burst · ${seqDelaySec.toFixed(2)}s lead`,
+        benchmark: '2.1x+ burst · proximal lead',
+        status: scoreStatus(kineticSeqScore),
+        detail:
+          seqDelaySec < 0.14 || kineticAccelRatio < 1.8
+            ? 'Arm initiates too early with muted late whip; let hips lead and relax grip for passive lag.'
+            : 'Clean proximal-to-distal sequence: legs and hips lead into a loose late racket-head whip.',
+      },
+      {
+        key: 'contactSpacing',
+        label: 'Contact Point, Spacing & Lever',
+        score: contactSpacingScore,
+        measured: `${Math.round(avgContactElbow)}° lever · ${contactSpacingRatio.toFixed(2)}x space`,
+        benchmark: `${idealElbowMin}°–${idealElbowMax}° (${bhTag})`,
+        status: scoreStatus(contactSpacingScore),
         detail:
           avgContactElbow < idealElbowMin - 8
-            ? 'Elbow collapses close to the ribs at impact, jamming spacing and shortening lever radius.'
-            : 'Clean spacing and optimal arm extension through the hitting zone for heavy ball weight.',
+            ? is1H
+              ? 'Bent contact arm shortens 1HBH leverage; strike farther in front with a firm extended arm.'
+              : 'Elbow collapses toward ribs at impact, jamming sweet-spot spacing and lever radius.'
+            : is1H
+              ? 'Extended 1-handed contact arm well in front of the lead hip for crisp sweet-spot strike.'
+              : isBH
+                ? 'Compact two-handed contact leverage out in front of the lead hip with solid spacing.'
+                : 'Clean contact lever well clear of the ribs for repeatable sweet-spot energy transfer.',
       },
       {
-        key: 'swingPath',
-        label: 'Swing Velocity & Low-to-High Arc',
-        score: swingSpeedScore,
-        measured: `${peakWristSpeed.toFixed(1)} u/s peak`,
-        benchmark: '4.4+ u/s whip',
-        status: scoreStatus(swingSpeedScore),
+        key: 'swingTrajectory',
+        label: 'Low-to-High Arc & Spin–Pace',
+        score: swingTrajScore,
+        measured: `${Math.round(swingArcDeg)}° rise · ${peakWristSpeed.toFixed(1)} u/s`,
+        benchmark: `16°–44° · ${speedTargetMin}+ u/s`,
+        status: scoreStatus(swingTrajScore),
         detail:
-          peakWristSpeed < 3.9
-            ? 'Racket-hand acceleration lags through impact; relax the grip to unlock wrist lag.'
-            : 'Fluid low-to-high acceleration arc generating heavy topspin and clean whip.',
+          peakWristSpeed < speedTargetMin - 0.5
+            ? 'Low swing speed through the hitting zone limits both pace and topspin margin.'
+            : swingArcDeg < 12
+              ? 'Flat swing path reduces topspin margin over the net; brush low-to-high through contact.'
+              : 'Crisp low-to-high upward swing arc balancing heavy topspin clearance with penetrating pace.',
       },
       {
-        key: 'headPosture',
-        label: 'Head Stillness & Spine Axis',
-        score: headPostureScore,
-        measured: `${Math.round(headStability)}% head lock · ${Math.round(avgTrunkLean)}° lean`,
-        benchmark: '78%+ lock · <21° lean',
-        status: scoreStatus(headPostureScore),
+        key: 'headPostureRecovery',
+        label: 'Quiet Eye, Spine & Recovery',
+        score: headRecoveryScore,
+        measured: `${Math.round(headStability)}% eye · ${Math.round(avgTrunkLean)}° spine`,
+        benchmark: '78%+ eye · <20° spine',
+        status: scoreStatus(headRecoveryScore),
         detail:
-          headStability < 73 || avgTrunkLean > 24
-            ? 'Upper torso tilts or head pulls up prematurely, hurting clean sweet-spot contact.'
-            : 'Balanced spinal axis with quiet head tracking right through contact.',
-      },
-      {
-        key: 'baseBalance',
-        label: 'Stance Base & Recovery Width',
-        score: stanceScore,
-        measured: `${avgStanceRatio.toFixed(2)}x shoulder width`,
-        benchmark: '1.32–2.15x base',
-        status: scoreStatus(stanceScore),
-        detail:
-          avgStanceRatio < 1.2
-            ? 'Narrow foot base reduces rotational anchor stability during high-speed uncoiling.'
-            : 'Wide, grounded athletic stance supporting powerful rotational deceleration.',
+          headStability < 73 || avgTrunkLean > 23
+            ? 'Head lifts or spine tilts off-axis through impact, disrupting contact precision and recovery.'
+            : 'Steady Quiet-Eye head lock and upright spine finishing balanced for rapid court recovery.',
       },
     ];
   }
@@ -578,6 +709,12 @@ export function extractClipBiomechanics(frames, strokeType, handedness) {
     upwardWhipVel,
     avgTrunkLean,
     maxReachAboveShoulder,
+    backhandStyle,
+    contactSpacingRatio,
+    swingArcDeg,
+    kineticAccelRatio,
+    seqDelaySec,
+    slotDropRatio,
     confidence: Number(clamp(avgVis, 0.5, 0.99).toFixed(2)),
     keyMetrics: {
       minKneeAngle: Number(minKneeAngle.toFixed(1)),
@@ -640,8 +777,11 @@ export function computePerFrameFormRatings(frames, bio, strokeType, targetOveral
 
     if (Math.abs(t - impactT) <= impactHalfWin) {
       phase = 'Impact';
-      const idealEMin = strokeType === 'serve' ? 148 : strokeType === 'backhand' ? 130 : 124;
-      const idealEMax = strokeType === 'serve' ? 176 : strokeType === 'backhand' ? 172 : 165;
+      const is1H = bio.backhandStyle === '1HBH';
+      const idealEMin =
+        strokeType === 'serve' ? 148 : is1H ? 142 : strokeType === 'backhand' ? 116 : 126;
+      const idealEMax =
+        strokeType === 'serve' ? 176 : is1H ? 176 : strokeType === 'backhand' ? 156 : 168;
       const elbowS = rangeScore(elbow, idealEMin, idealEMax, 38, 22);
       const speedS =
         strokeType === 'volley'

@@ -9,23 +9,32 @@ import { buildCoachOverlayProposals, refineTrackedDotsAndLines } from './dotLine
 import { runRound1SpecialistAssessments, runRound2CrossExamination } from './coaches.js';
 
 // Patrick Mouratoglou's domain-authority weights per pillar index (0..5):
-// Every coach votes on every pillar, while the specialist owning that biomechanical domain carries 34% weight.
-const PILLAR_ARBITRATION_WEIGHTS = [
-  // 0: Lower-Body Load / Trophy Knee (Nadal lead authority)
-  { lead: 'nadal', leadName: 'Rafael Nadal', w: { alcaraz: 0.22, federer: 0.20, nadal: 0.36, ferrero: 0.22 } },
-  // 1: X-Factor Coil / Shoulder Tilt (Nadal & Ferrero co-lead, Nadal primary)
+// Every coach votes on every pillar, while the specialist owning that biomechanical domain carries lead weight.
+const GROUNDSTROKE_ARBITRATION_WEIGHTS = [
+  // 0: Base, Balance & Ground Force (Nadal & Ferrero co-lead, Nadal primary)
+  { lead: 'nadal', leadName: 'Rafael Nadal', w: { alcaraz: 0.22, federer: 0.18, nadal: 0.34, ferrero: 0.26 } },
+  // 1: Unit Turn & X-Factor Coil (Nadal & Ferrero co-lead, Nadal primary)
   { lead: 'nadal', leadName: 'Rafael Nadal', w: { alcaraz: 0.20, federer: 0.20, nadal: 0.34, ferrero: 0.26 } },
-  // 2: Contact Arm Leverage / Elbow (Federer lead authority)
+  // 2: Kinetic Sequencing & Racket Lag (Alcaraz lead authority)
+  { lead: 'alcaraz', leadName: 'Carlos Alcaraz', w: { alcaraz: 0.34, federer: 0.20, nadal: 0.22, ferrero: 0.24 } },
+  // 3: Contact Point, Spacing & Lever (Federer lead authority)
   { lead: 'federer', leadName: 'Roger Federer', w: { alcaraz: 0.22, federer: 0.36, nadal: 0.20, ferrero: 0.22 } },
-  // 3: Swing Whip Velocity / Acceleration (Alcaraz lead authority)
+  // 4: Low-to-High Arc & Spin–Pace (Alcaraz & Nadal co-lead, Alcaraz primary)
+  { lead: 'alcaraz', leadName: 'Carlos Alcaraz', w: { alcaraz: 0.34, federer: 0.20, nadal: 0.28, ferrero: 0.18 } },
+  // 5: Quiet Eye, Spine & Recovery (Federer & Ferrero co-lead, Federer primary)
+  { lead: 'federer', leadName: 'Roger Federer', w: { alcaraz: 0.18, federer: 0.34, nadal: 0.16, ferrero: 0.32 } },
+];
+
+const SERVE_VOLLEY_ARBITRATION_WEIGHTS = [
+  { lead: 'nadal', leadName: 'Rafael Nadal', w: { alcaraz: 0.22, federer: 0.20, nadal: 0.36, ferrero: 0.22 } },
+  { lead: 'nadal', leadName: 'Rafael Nadal', w: { alcaraz: 0.20, federer: 0.20, nadal: 0.34, ferrero: 0.26 } },
+  { lead: 'federer', leadName: 'Roger Federer', w: { alcaraz: 0.22, federer: 0.36, nadal: 0.20, ferrero: 0.22 } },
   { lead: 'alcaraz', leadName: 'Carlos Alcaraz', w: { alcaraz: 0.36, federer: 0.20, nadal: 0.24, ferrero: 0.20 } },
-  // 4: Head Stillness & Spine Axis (Federer & Ferrero co-lead, Federer primary)
   { lead: 'federer', leadName: 'Roger Federer', w: { alcaraz: 0.18, federer: 0.34, nadal: 0.18, ferrero: 0.30 } },
-  // 5: Stance Base & Recovery Balance (Juan Carlos Ferrero lead authority)
   { lead: 'ferrero', leadName: 'Juan Carlos Ferrero', w: { alcaraz: 0.24, federer: 0.20, nadal: 0.20, ferrero: 0.36 } },
 ];
 
-const OVERALL_PILLAR_WEIGHTS = [0.19, 0.20, 0.19, 0.18, 0.13, 0.11];
+const OVERALL_PILLAR_WEIGHTS = [0.18, 0.18, 0.18, 0.18, 0.16, 0.12];
 
 /**
  * Leading Orchestrator Agent: Patrick Mouratoglou
@@ -47,6 +56,10 @@ export function runMultiAgentCoachingCouncil({
     ? strokeType
     : 'forehand';
   const safeHand = handedness === 'left' ? 'left' : 'right';
+  const isGroundstroke = safeStroke === 'forehand' || safeStroke === 'backhand';
+  const PILLAR_ARBITRATION_WEIGHTS = isGroundstroke
+    ? GROUNDSTROKE_ARBITRATION_WEIGHTS
+    : SERVE_VOLLEY_ARBITRATION_WEIGHTS;
 
   // Step 1: Refine raw tracked dots & lines using temporal smoothing + bone-length invariants
   const { refinedFrames, telemetry: trackingRefinement } = refineTrackedDotsAndLines(
@@ -278,19 +291,35 @@ export function runMultiAgentCoachingCouncil({
   ];
 
   // Build concise, clip-specific move insights keyed to this clip's exact Load, Impact, and Finish frames
-  const loadPillar = arbitratedPillars[0];
-  const coilPillar = arbitratedPillars[1];
-  const elbowPillar = arbitratedPillars[2];
-  const whipPillar = arbitratedPillars[3];
-  const headPillar = arbitratedPillars[4];
-  const basePillar = arbitratedPillars[5];
+  const p0 = arbitratedPillars[0];
+  const p1 = arbitratedPillars[1];
+  const p2 = arbitratedPillars[2];
+  const p3 = arbitratedPillars[3];
+  const p4 = arbitratedPillars[4];
+  const p5 = arbitratedPillars[5];
+
+  const loadScore = Number(((p0.score + p1.score) / 2).toFixed(1));
+  const impactScore = Number(((p2.score + p3.score + p4.score) / 3).toFixed(1));
+  const finishScore = isGroundstroke
+    ? p5.score
+    : Number(((p5.score + p4.score) / 2).toFixed(1));
+  const contactPillar = isGroundstroke ? p3 : p2;
+  const speedPillar = isGroundstroke ? p4 : p3;
+  const elbowMinCue =
+    safeStroke === 'serve'
+      ? 142
+      : bio.backhandStyle === '1HBH'
+        ? 136
+        : safeStroke === 'backhand'
+          ? 112
+          : 120;
 
   const moveInsights = [
     {
       phaseId: 'load',
       label: bio.phases[0]?.label ?? 'Load',
       timeSec: bio.loadFrame.timeSec,
-      score: Number(((loadPillar.score + coilPillar.score) / 2).toFixed(1)),
+      score: loadScore,
       leadCoach: 'Rafael Nadal',
       metricLine: `Knee ${Math.round(bio.keyMetrics.minKneeAngle)}° · ${
         safeStroke === 'serve'
@@ -299,7 +328,7 @@ export function runMultiAgentCoachingCouncil({
       }`,
       cue:
         bio.keyMetrics.minKneeAngle > 144
-          ? `Knees stay too upright (${Math.round(bio.keyMetrics.minKneeAngle)}°) — sit deeper before uncoiling.`
+          ? `Knees stay too upright (${Math.round(bio.keyMetrics.minKneeAngle)}°) — load legs deeper for ground force.`
           : safeStroke !== 'serve' && bio.keyMetrics.hipShoulderSep < 22
             ? `Minimal torso coil (${Math.round(bio.keyMetrics.hipShoulderSep)}°) — turn shoulders past hips.`
             : `Strong ${Math.round(bio.keyMetrics.minKneeAngle)}° load storing elastic ground force.`,
@@ -309,32 +338,35 @@ export function runMultiAgentCoachingCouncil({
       phaseId: 'impact',
       label: bio.phases[1]?.label ?? 'Impact',
       timeSec: bio.impactFrame.timeSec,
-      score: Number(((elbowPillar.score + whipPillar.score + headPillar.score) / 3).toFixed(1)),
-      leadCoach: elbowPillar.score <= whipPillar.score ? 'Roger Federer' : 'Carlos Alcaraz',
-      metricLine: `Elbow ${Math.round(bio.keyMetrics.contactElbowAngle)}° · Whip ${bio.keyMetrics.peakWristSpeed.toFixed(1)} u/s · Head ${Math.round(bio.keyMetrics.headStability)}%`,
+      score: impactScore,
+      leadCoach: contactPillar.score <= speedPillar.score ? 'Roger Federer' : 'Carlos Alcaraz',
+      metricLine: isGroundstroke
+        ? `Lever ${Math.round(bio.keyMetrics.contactElbowAngle)}° · Arc ${Math.round(bio.swingArcDeg ?? 22)}° · ${bio.keyMetrics.peakWristSpeed.toFixed(1)} u/s`
+        : `Elbow ${Math.round(bio.keyMetrics.contactElbowAngle)}° · Whip ${bio.keyMetrics.peakWristSpeed.toFixed(1)} u/s · Head ${Math.round(bio.keyMetrics.headStability)}%`,
       cue:
-        bio.keyMetrics.contactElbowAngle < (safeStroke === 'serve' ? 142 : 120)
-          ? `Jammed ${Math.round(bio.keyMetrics.contactElbowAngle)}° elbow at contact — create wider spacing.`
-          : bio.keyMetrics.peakWristSpeed < 4.2 && safeStroke !== 'volley'
-            ? `Low acceleration (${bio.keyMetrics.peakWristSpeed.toFixed(1)} u/s) — relax grip for wrist lag.`
+        bio.keyMetrics.contactElbowAngle < elbowMinCue
+          ? `Jammed ${Math.round(bio.keyMetrics.contactElbowAngle)}° contact lever — strike farther out in front.`
+          : bio.keyMetrics.peakWristSpeed < (safeStroke === 'backhand' ? 3.8 : 4.2) &&
+              safeStroke !== 'volley'
+            ? `Low acceleration (${bio.keyMetrics.peakWristSpeed.toFixed(1)} u/s) — let hips lead for passive lag.`
             : bio.keyMetrics.headStability < 75
-              ? `Head shifts (${Math.round(bio.keyMetrics.headStability)}%) — keep eyes locked on contact.`
-              : `Clean ${Math.round(bio.keyMetrics.contactElbowAngle)}° lever with ${bio.keyMetrics.peakWristSpeed.toFixed(1)} u/s whip.`,
-      fix: elbowPillar.score <= whipPillar.score ? federer.proposedDrill : alcaraz.proposedDrill,
+              ? `Head shifts (${Math.round(bio.keyMetrics.headStability)}%) — keep Quiet Eye locked on contact.`
+              : `Clean ${Math.round(bio.keyMetrics.contactElbowAngle)}° lever with ${Math.round(bio.swingArcDeg ?? 24)}° upward arc.`,
+      fix: contactPillar.score <= speedPillar.score ? federer.proposedDrill : alcaraz.proposedDrill,
     },
     {
       phaseId: 'finish',
       label: bio.phases[2]?.label ?? 'Finish',
       timeSec: bio.finishFrame.timeSec,
-      score: Number(((basePillar.score + headPillar.score) / 2).toFixed(1)),
+      score: finishScore,
       leadCoach: 'Juan Carlos Ferrero',
-      metricLine: `Base ${bio.keyMetrics.stanceRatio.toFixed(2)}x · Spine ${Math.round(bio.avgTrunkLean)}°`,
+      metricLine: `Eye ${Math.round(bio.keyMetrics.headStability)}% · Spine ${Math.round(bio.avgTrunkLean)}° · Base ${bio.keyMetrics.stanceRatio.toFixed(2)}x`,
       cue:
         bio.avgTrunkLean > 21
           ? `Torso tips ${Math.round(bio.avgTrunkLean)}° off-axis — finish taller for quicker recovery.`
           : bio.keyMetrics.stanceRatio < 1.24
-            ? `Narrow ${bio.keyMetrics.stanceRatio.toFixed(2)}x stance — widen base to absorb rotation.`
-            : `Balanced ${Math.round(bio.avgTrunkLean)}° spine over a grounded ${bio.keyMetrics.stanceRatio.toFixed(2)}x base.`,
+            ? `Narrow ${bio.keyMetrics.stanceRatio.toFixed(2)}x base — widen stance to absorb rotation.`
+            : `Quiet Eye (${Math.round(bio.keyMetrics.headStability)}%) over a balanced ${Math.round(bio.avgTrunkLean)}° spine.`,
       fix: ferrero.proposedDrill,
     },
   ];

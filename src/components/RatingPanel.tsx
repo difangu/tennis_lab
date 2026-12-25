@@ -40,6 +40,14 @@ interface RatingPanelProps {
 }
 
 const SHORT_PILLAR_NAMES: Record<string, string> = {
+  // Literature-backed Forehand & Backhand 6 Pillars
+  baseGroundForce: 'Base & Ground Force',
+  unitTurnCoil: 'Unit Turn & Coil',
+  kineticSequencing: 'Kinetic Whip & Lag',
+  contactSpacing: 'Contact & Spacing',
+  swingTrajectory: 'Swing Arc & Spin',
+  headPostureRecovery: 'Quiet Eye & Recovery',
+  // Serve, Volley & legacy keys
   kneeLoad: 'Leg Load',
   kneeDrive: 'Trophy Load',
   kneeFlex: 'Split Step',
