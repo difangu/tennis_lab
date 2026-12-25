@@ -194,11 +194,11 @@ export function scoreStatus(score) {
 }
 
 export function tierFromScore(score) {
-  if (score >= 9.0) return 'Tour-Caliber Kinetic Chain';
-  if (score >= 8.0) return 'High-Performance Competitive';
-  if (score >= 7.0) return 'Strong Collegiate / Club Standard';
-  if (score >= 5.6) return 'Intermediate — Kinetic Energy Leaks';
-  return 'Developing — Foundational Mechanics';
+  if (score >= 9.0) return 'Elite Mechanics';
+  if (score >= 8.0) return 'Advanced Performance';
+  if (score >= 7.0) return 'Strong Club Standard';
+  if (score >= 5.6) return 'Intermediate Mechanics';
+  return 'Developing Fundamentals';
 }
 
 export function extractClipBiomechanics(frames, strokeType, handedness) {

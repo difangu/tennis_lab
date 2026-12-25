@@ -9,21 +9,20 @@ import {
 import type { User } from 'firebase/auth';
 import type {
   BiomechanicsEvaluation,
-  CoachId,
   FrameFormRating,
   MoveInsight,
   MultiAgentAnalysisResponse,
+  StrokeType,
 } from '../types';
 import { getStandaloneUrl } from '../lib/firebase';
 
 interface RatingPanelProps {
   hasClip: boolean;
+  strokeType: StrokeType;
   evaluation: BiomechanicsEvaluation;
   multiAgent: MultiAgentAnalysisResponse | null;
   isCouncilRunning: boolean;
   councilError: string | null;
-  activeCoachFilter: 'consensus' | Exclude<CoachId, 'mouratoglou'>;
-  onSelectCoachFilter: (filter: 'consensus' | Exclude<CoachId, 'mouratoglou'>) => void;
   currentFrameRating: FrameFormRating | null;
   currentTimeSec: number;
   isPlaying: boolean;
@@ -75,11 +74,17 @@ function scoreColor(score: number): string {
 }
 
 function shortTier(score: number): string {
-  if (score >= 9.0) return 'Tour-Caliber';
-  if (score >= 8.0) return 'Competitive';
-  if (score >= 7.0) return 'Strong Club';
+  if (score >= 9.0) return 'Elite';
+  if (score >= 8.0) return 'Advanced';
+  if (score >= 7.0) return 'Strong';
   if (score >= 5.6) return 'Intermediate';
   return 'Developing';
+}
+
+function statusLabel(status: 'optimal' | 'developing' | 'needs_work'): string {
+  if (status === 'optimal') return 'Optimal';
+  if (status === 'developing') return 'Developing';
+  return 'Needs Work';
 }
 
 function pillarPhase(idx: number): 'load' | 'impact' | 'finish' {
@@ -88,14 +93,25 @@ function pillarPhase(idx: number): 'load' | 'impact' | 'finish' {
   return 'finish';
 }
 
+function formatStrokeBadge(
+  strokeType: StrokeType,
+  backhandStyle?: '1HBH' | '2HBH' | null
+): string {
+  if (strokeType === 'backhand') {
+    if (backhandStyle === '1HBH') return '1H Backhand';
+    if (backhandStyle === '2HBH') return '2H Backhand';
+    return 'Backhand';
+  }
+  return strokeType.charAt(0).toUpperCase() + strokeType.slice(1);
+}
+
 export const RatingPanel: React.FC<RatingPanelProps> = ({
   hasClip,
+  strokeType,
   evaluation,
   multiAgent,
   isCouncilRunning,
   councilError,
-  activeCoachFilter,
-  onSelectCoachFilter,
   currentFrameRating,
   currentTimeSec,
   isPlaying,
@@ -129,14 +145,14 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
       label: ph.label,
       timeSec: ph.timeSec,
       score,
-      leadCoach: 'Mouratoglou',
+      leadCoach: '',
       metricLine: `${ph.timeSec.toFixed(2)}s`,
       cue: evaluation.summary,
       fix: '',
     }));
   }, [hasClip, multiAgent, evaluation, score]);
 
-  // Determine the move matching the current video moment ONLY when user paused or picked a move
+  // Determine the move matching the current video moment when paused or explicitly selected
   const activeMove = useMemo<MoveInsight | null>(() => {
     if (!hasClip || moveInsights.length === 0) return null;
     if (selectedMovePhase) {
@@ -158,13 +174,20 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
   }, [hasClip, moveInsights, selectedMovePhase, isPlaying, currentTimeSec]);
 
   const summaryText = useMemo(() => {
-    if (!hasClip) return 'Upload a video or pick a sample clip to analyze.';
+    if (!hasClip) return 'Upload a video or select a sample clip to generate a full biomechanical performance report.';
     if (councilError) return evaluation.summary || councilError;
     if (multiAgent?.orchestratorVerdict.executiveSummary) {
       return multiAgent.orchestratorVerdict.executiveSummary;
     }
     return evaluation.summary || 'Analyzing stroke mechanics…';
   }, [hasClip, councilError, multiAgent, evaluation.summary]);
+
+  const strokeBadge = useMemo(
+    () => formatStrokeBadge(strokeType, multiAgent?.backhandStyle),
+    [strokeType, multiAgent?.backhandStyle]
+  );
+
+  const km = evaluation.keyMetrics;
 
   const handlePillarClick = (pillarKey: string, idx: number) => {
     const nextOpen = expandedPillarKey === pillarKey ? null : pillarKey;
@@ -179,8 +202,8 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
   };
 
   return (
-    <aside className="rating-column minimal-rating" aria-label="Score and Coaching Summary">
-      {/* Compact Score Hero (Score + Short Tier + 4 Coach Chips) */}
+    <aside className="rating-column minimal-rating" aria-label="Performance Rating and Report">
+      {/* Compact Overall Performance Rating Hero */}
       <div className="score-hero-wrap compact-hero">
         <div className="score-hero-inline">
           <div className="score-gauge-sm" aria-label={`Rating ${score.toFixed(1)} out of 10`}>
@@ -207,7 +230,7 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
           </div>
 
           <div className="score-meta-compact">
-            <span className="score-eyebrow-sm">Mouratoglou Verdict</span>
+            <span className="score-eyebrow-sm">Performance Rating</span>
             <h2 className="score-tier-sm">{score > 0 ? shortTier(score) : 'Ready'}</h2>
             {hasClip && currentFrameRating && (
               <div
@@ -223,49 +246,93 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
             )}
           </div>
         </div>
-
-        {hasClip && multiAgent && (
-          <div className="hero-council-strip" aria-label="Coach ratings">
-            {multiAgent.agents.map((coach) => {
-              const active = activeCoachFilter === coach.id;
-              return (
-                <button
-                  key={coach.id}
-                  type="button"
-                  className={`hero-coach-pill ${active ? 'is-active' : ''}`}
-                  style={{ borderColor: active ? coach.accent : undefined }}
-                  onClick={() => onSelectCoachFilter(active ? 'consensus' : coach.id)}
-                  title={`${coach.name}: ${coach.rating.toFixed(1)}/10`}
-                >
-                  <span className="coach-dot-pip" style={{ backgroundColor: coach.accent }} />
-                  <span className="hero-coach-name">{coach.name.split(' ').slice(-1)[0]}</span>
-                  <strong style={{ color: coach.accent }}>{coach.rating.toFixed(1)}</strong>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
 
-      {/* Concise Coach Summary (Replaces Verbose Coach Debate) */}
-      <div id="coach-summary-card" className="coach-summary-card" aria-label="Coaching summary">
+      {/* Detailed Biomechanical Performance Report */}
+      <div id="performance-report-card" className="performance-report-card" aria-label="Performance report">
         <div className="coach-summary-head">
           <span className="coach-summary-title">
             <FileText size={13} />
-            <span>Summary</span>
+            <span>Performance Report</span>
           </span>
           {hasClip && (
             <span className="coach-summary-tag">
-              {isCouncilRunning ? 'Updating…' : 'Mouratoglou'}
+              {isCouncilRunning
+                ? 'Analyzing…'
+                : `${strokeBadge} · ${km.framesAnalyzed}f`}
             </span>
           )}
         </div>
+
         <p className="coach-summary-text">{summaryText}</p>
+
+        {hasClip && (
+          <>
+            {/* Key Tracked Metrics Snapshot */}
+            <div className="report-kpi-grid" aria-label="Key tracked metrics">
+              <div className="report-kpi-cell">
+                <span className="report-kpi-label">Knee Load</span>
+                <strong className="report-kpi-val">{Math.round(km.minKneeAngle)}°</strong>
+              </div>
+              <div className="report-kpi-cell">
+                <span className="report-kpi-label">
+                  {strokeType === 'serve' ? 'Shoulder Tilt' : 'X-Factor Coil'}
+                </span>
+                <strong className="report-kpi-val">
+                  {Math.round(strokeType === 'serve' ? km.maxShoulderTilt : km.hipShoulderSep)}°
+                </strong>
+              </div>
+              <div className="report-kpi-cell">
+                <span className="report-kpi-label">Contact Lever</span>
+                <strong className="report-kpi-val">{Math.round(km.contactElbowAngle)}°</strong>
+              </div>
+              <div className="report-kpi-cell">
+                <span className="report-kpi-label">Peak Whip</span>
+                <strong className="report-kpi-val">{km.peakWristSpeed.toFixed(1)} u/s</strong>
+              </div>
+              <div className="report-kpi-cell">
+                <span className="report-kpi-label">Head Lock</span>
+                <strong className="report-kpi-val">{Math.round(km.headStability)}%</strong>
+              </div>
+              <div className="report-kpi-cell">
+                <span className="report-kpi-label">Stance Base</span>
+                <strong className="report-kpi-val">{km.stanceRatio.toFixed(2)}x</strong>
+              </div>
+            </div>
+
+            {/* Strengths & Priority Focus Highlights */}
+            {(evaluation.strengths.length > 0 || evaluation.corrections.length > 0) && (
+              <div className="report-highlights">
+                {evaluation.strengths.length > 0 && (
+                  <div className="report-highlight-group">
+                    <span className="report-group-label is-strength">Strengths</span>
+                    <ul className="report-bullet-list">
+                      {evaluation.strengths.slice(0, 2).map((item, i) => (
+                        <li key={`str-${i}`}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {evaluation.corrections.length > 0 && (
+                  <div className="report-highlight-group">
+                    <span className="report-group-label is-focus">Priority Focus</span>
+                    <ul className="report-bullet-list">
+                      {evaluation.corrections.slice(0, 2).map((item, i) => (
+                        <li key={`fix-${i}`}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
       </div>
 
-      {/* Smart Move Spotlight — Quiet While Playing; Clip-Specific Breakdown On Demand (No Drills) */}
+      {/* Phase Breakdown — Clip-Specific Inspection */}
       {hasClip && (
-        <div className="move-spotlight-card" aria-label="Inspect specific move">
+        <div className="move-spotlight-card" aria-label="Inspect stroke phase">
           <div className="move-tabs-row">
             {moveInsights.map((m) => {
               const isSelected = activeMove?.phaseId === m.phaseId;
@@ -295,12 +362,12 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
               <p className="move-cue-text">{activeMove.cue}</p>
             </div>
           ) : (
-            <p className="move-quiet-hint">Pause or pick a move to inspect this clip</p>
+            <p className="move-quiet-hint">Pause or pick a phase to inspect this clip</p>
           )}
         </div>
       )}
 
-      {/* Compact 6-Pillar Score Bars (Click Any Pillar to Jump & Reveal Coach Votes) */}
+      {/* 6-Pillar Breakdown (Click Any Pillar to Jump & Inspect Detailed Assessment) */}
       {hasClip && evaluation.pillarScores.length > 0 && (
         <div className="pillars-compact-card" aria-label="6 biomechanical pillars">
           {evaluation.pillarScores.map((pillar, idx) => {
@@ -339,29 +406,15 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
                       </span>
                       <span>Target: {pillar.benchmark}</span>
                     </div>
-                    {pillar.coachVotes && (
-                      <div className="pillar-votes-row">
-                        <span className="pillar-vote-chip">
-                          <i style={{ backgroundColor: '#D4F032' }} />
-                          CA <strong>{pillar.coachVotes.alcaraz.toFixed(1)}</strong>
-                        </span>
-                        <span className="pillar-vote-chip">
-                          <i style={{ backgroundColor: '#38BDF8' }} />
-                          RF <strong>{pillar.coachVotes.federer.toFixed(1)}</strong>
-                        </span>
-                        <span className="pillar-vote-chip">
-                          <i style={{ backgroundColor: '#EA6A3D' }} />
-                          RN <strong>{pillar.coachVotes.nadal.toFixed(1)}</strong>
-                        </span>
-                        <span className="pillar-vote-chip">
-                          <i style={{ backgroundColor: '#22C55E' }} />
-                          JF <strong>{pillar.coachVotes.ferrero.toFixed(1)}</strong>
-                        </span>
-                      </div>
-                    )}
-                    {pillar.verdictNote && (
-                      <p className="pillar-verdict-note">{pillar.verdictNote}</p>
-                    )}
+                    <p className="pillar-detail-text">{pillar.detail}</p>
+                    <div className="pillar-status-line">
+                      <span className={`pillar-status-pill is-${pillar.status}`}>
+                        {statusLabel(pillar.status)}
+                      </span>
+                      {pillar.verdictNote && (
+                        <span className="pillar-impact-note">{pillar.verdictNote}</span>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -415,7 +468,7 @@ export const RatingPanel: React.FC<RatingPanelProps> = ({
                 value={coachNotes}
                 onChange={(e) => onCoachNotesChange(e.target.value)}
                 className="text-area"
-                aria-label="Coach notes"
+                aria-label="Session notes"
               />
               {saveFeedback && (
                 <div

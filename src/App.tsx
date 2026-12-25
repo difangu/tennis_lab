@@ -181,7 +181,7 @@ export const App: React.FC = () => {
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        setCouncilError(err instanceof Error ? err.message : 'Unable to reach coaching council.');
+        setCouncilError(err instanceof Error ? err.message : 'Unable to complete biomechanics analysis.');
         setIsCouncilRunning(false);
       });
 
@@ -709,12 +709,11 @@ export const App: React.FC = () => {
 
         <RatingPanel
           hasClip={mode !== 'idle'}
+          strokeType={strokeType}
           evaluation={evaluation}
           multiAgent={multiAgent}
           isCouncilRunning={isCouncilRunning}
           councilError={councilError}
-          activeCoachFilter={activeCoachFilter}
-          onSelectCoachFilter={setActiveCoachFilter}
           currentFrameRating={currentFrameRating}
           currentTimeSec={currentTimeSec}
           isPlaying={isPlaying}

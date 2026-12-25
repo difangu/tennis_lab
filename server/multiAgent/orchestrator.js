@@ -126,10 +126,13 @@ export function runMultiAgentCoachingCouncil({
     const highVote = voteEntries[voteEntries.length - 1];
     const spread = Number((highVote.val - lowVote.val).toFixed(1));
 
+    const weightPct = Math.round((OVERALL_PILLAR_WEIGHTS[idx] ?? 0.16) * 100);
     const verdictNote =
-      spread >= 0.6
-        ? `Mouratoglou call: ${finalPillarScore.toFixed(1)}/10 (${lowVote.name} ${lowVote.val.toFixed(1)} vs ${highVote.name} ${highVote.val.toFixed(1)}) — gave lead authority to ${rule.leadName}.`
-        : `Mouratoglou call: ${finalPillarScore.toFixed(1)}/10 — tight council consensus (${lowVote.val.toFixed(1)}–${highVote.val.toFixed(1)}) backed by ${rule.leadName}.`;
+      finalPillarScore >= 8.0
+        ? `Optimal (${weightPct}% weight) — measured ${basePillar.measured} aligns inside target range (${basePillar.benchmark}).`
+        : finalPillarScore >= 6.2
+          ? `Developing (${weightPct}% weight) — closing the gap from ${basePillar.measured} toward ${basePillar.benchmark} adds measurable efficiency.`
+          : `Priority limiter (${weightPct}% weight) — improving from ${basePillar.measured} toward ${basePillar.benchmark} delivers the largest overall rating gain.`;
 
     return {
       ...basePillar,
@@ -144,8 +147,7 @@ export function runMultiAgentCoachingCouncil({
     };
   });
 
-  // Compute Patrick Mouratoglou's Final Overall Movement Rating directly from his 6 arbitrated pillars
-  // blended cleanly with the 4 coaches' overall ratings so pillar averages and overall rating stay unified
+  // Compute unified overall movement rating from the 6 arbitrated pillars and specialist passes
   const pillarWeightedOverall = arbitratedPillars.reduce(
     (sum, p, idx) => sum + p.score * (OVERALL_PILLAR_WEIGHTS[idx] ?? 1 / arbitratedPillars.length),
     0
@@ -164,7 +166,7 @@ export function runMultiAgentCoachingCouncil({
   const maxCoachScore = Math.max(...assessments.map((a) => a.rating));
   const scoreSpread = Number((maxCoachScore - minCoachScore).toFixed(1));
 
-  // Identify strongest pillar, weakest priority pillar, and most contested pillar from Mouratoglou's arbitrated table
+  // Identify strongest pillars, weakest priority pillars, and widest evaluation spread
   const sortedByLowestPillar = [...arbitratedPillars].sort((a, b) => a.score - b.score);
   const sortedByHighestPillar = [...arbitratedPillars].sort((a, b) => b.score - a.score);
   const mostContestedPillar = [...arbitratedPillars].sort((a, b) => b.spread - a.spread)[0];
@@ -172,12 +174,13 @@ export function runMultiAgentCoachingCouncil({
   const topFixPillar = sortedByLowestPillar[0];
   const secondFixPillar = sortedByLowestPillar[1];
   const strongestPillar = sortedByHighestPillar[0];
+  const secondStrongestPillar = sortedByHighestPillar[1];
 
   const topFixIdx = arbitratedPillars.findIndex((p) => p.key === topFixPillar.key);
   const leadCoachId = PILLAR_ARBITRATION_WEIGHTS[topFixIdx]?.lead ?? 'ferrero';
   const leadCoach = assessments.find((a) => a.id === leadCoachId) ?? ferrero;
 
-  // Curate Patrick Mouratoglou's Consensus Coaching Overlay Lines & Dots
+  // Curate consensus biomechanical overlay lines & key phase dots
   const allProposedLines = [
     ...overlayProposals.nadal.lines,
     ...overlayProposals.federer.lines,
@@ -203,51 +206,70 @@ export function runMultiAgentCoachingCouncil({
 
   const dotLineVerdict =
     `Refined ${trackingRefinement.rawFramesCount} frames (${trackingRefinement.smoothedDotsCount} jitter-smoothed dots, ${trackingRefinement.occludedJointsRepaired} occluded joints repaired, ${trackingRefinement.boneConstraintsApplied} bone invariants enforced; +${trackingRefinement.trackingConfidenceGain}% lock). ` +
-    `Approved ${prioritizedLines.length} consensus coaching lines and ${prioritizedDots.length} key phase dots, prioritizing ${leadCoach.name}'s vectors for ${topFixPillar.label}.` +
+    `Mapped ${prioritizedLines.length} biomechanical reference lines and ${prioritizedDots.length} key phase markers focused on ${topFixPillar.label}.` +
     (manualAnnotationsCount > 0
-      ? ` Preserved ${manualAnnotationsCount} manual coach marker(s).`
+      ? ` Preserved ${manualAnnotationsCount} custom marker(s).`
       : '');
 
-  const executiveSummary =
-    finalRating >= 8.0
-      ? `Strong ${strongestPillar.label.toLowerCase()} (${strongestPillar.score.toFixed(1)}/10) anchors a ${finalRating.toFixed(1)}/10 stroke across the council. Next gain: refine ${topFixPillar.label.toLowerCase()} (${topFixPillar.score.toFixed(1)}/10 · ${topFixPillar.measured}).`
-      : finalRating >= 6.5
-        ? `Solid ${strongestPillar.label.toLowerCase()} (${strongestPillar.score.toFixed(1)}/10) with clear upside at ${finalRating.toFixed(1)}/10. Priority focus: ${topFixPillar.label.toLowerCase()} (${topFixPillar.score.toFixed(1)}/10 · ${topFixPillar.measured} vs. ${topFixPillar.benchmark}).`
-        : `Early kinetic leaks cap this clip at ${finalRating.toFixed(1)}/10 despite ${strongestPillar.label.toLowerCase()} (${strongestPillar.score.toFixed(1)}/10). Fix ${topFixPillar.label.toLowerCase()} (${topFixPillar.score.toFixed(1)}/10 · ${topFixPillar.measured}) first${secondFixPillar ? `, then ${secondFixPillar.label.toLowerCase()} (${secondFixPillar.score.toFixed(1)}/10)` : ''}.`;
+  const strokeLabel =
+    safeStroke === 'backhand'
+      ? bio.backhandStyle === '1HBH'
+        ? 'one-handed backhand'
+        : 'two-handed backhand'
+      : safeStroke;
 
-  // Unified strengths, corrections, and drills grounded in Mouratoglou's arbitrated pillar scores
+  const p0Pre = arbitratedPillars[0];
+  const p1Pre = arbitratedPillars[1];
+  const p2Pre = arbitratedPillars[2];
+  const p3Pre = arbitratedPillars[3];
+  const p4Pre = arbitratedPillars[4];
+  const p5Pre = arbitratedPillars[5];
+  const preLoadScore = Number(((p0Pre.score + p1Pre.score) / 2).toFixed(1));
+  const preImpactScore = Number(((p2Pre.score + p3Pre.score + p4Pre.score) / 3).toFixed(1));
+  const preFinishScore = isGroundstroke
+    ? p5Pre.score
+    : Number(((p5Pre.score + p4Pre.score) / 2).toFixed(1));
+
+  const executiveSummary =
+    finalRating >= 8.5
+      ? `This ${strokeLabel} rates ${finalRating.toFixed(1)}/10 (${ratingTier.toLowerCase()}) across ${bio.keyMetrics.framesAnalyzed} tracked frames, anchored by ${strongestPillar.label.toLowerCase()} (${strongestPillar.score.toFixed(1)}/10 · ${strongestPillar.measured}) and ${secondStrongestPillar.label.toLowerCase()} (${secondStrongestPillar.score.toFixed(1)}/10). Energy transfers cleanly from load (${preLoadScore.toFixed(1)}) through impact (${preImpactScore.toFixed(1)}) into finish (${preFinishScore.toFixed(1)}). Remaining upside centers on ${topFixPillar.label.toLowerCase()} (${topFixPillar.score.toFixed(1)}/10 · ${topFixPillar.measured} vs. ${topFixPillar.benchmark}).`
+      : finalRating >= 6.8
+        ? `This ${strokeLabel} rates ${finalRating.toFixed(1)}/10 (${ratingTier.toLowerCase()}) across ${bio.keyMetrics.framesAnalyzed} tracked frames, led by ${strongestPillar.label.toLowerCase()} (${strongestPillar.score.toFixed(1)}/10 · ${strongestPillar.measured}). Phase execution averages ${preLoadScore.toFixed(1)} at load, ${preImpactScore.toFixed(1)} at impact, and ${preFinishScore.toFixed(1)} at finish. Primary focus to reach the next level is ${topFixPillar.label.toLowerCase()} (${topFixPillar.score.toFixed(1)}/10 · ${topFixPillar.measured} vs. ${topFixPillar.benchmark}).`
+        : `This ${strokeLabel} rates ${finalRating.toFixed(1)}/10 (${ratingTier.toLowerCase()}) across ${bio.keyMetrics.framesAnalyzed} tracked frames: ${strongestPillar.label.toLowerCase()} (${strongestPillar.score.toFixed(1)}/10) holds steady, but early kinetic leaks limit power and consistency (load ${preLoadScore.toFixed(1)} · impact ${preImpactScore.toFixed(1)} · finish ${preFinishScore.toFixed(1)}). Fix ${topFixPillar.label.toLowerCase()} (${topFixPillar.score.toFixed(1)}/10 · ${topFixPillar.measured} vs. ${topFixPillar.benchmark}) first${secondFixPillar && secondFixPillar.score < 7.0 ? `, followed by ${secondFixPillar.label.toLowerCase()} (${secondFixPillar.score.toFixed(1)}/10)` : ''}.`;
+
+  // Objective metric-backed strengths and priority improvements (zero coach/pro references)
   const strengths = arbitratedPillars
     .filter((ps) => ps.score >= 7.5)
     .sort((a, b) => b.score - a.score)
     .slice(0, 3)
-    .map((ps) => `${ps.label} (${ps.score.toFixed(1)}/10 final · ${ps.measured}): ${ps.detail}`);
+    .map((ps) => `${ps.label} (${ps.score.toFixed(1)}/10 · ${ps.measured}): ${ps.detail}`);
   if (strengths.length === 0) {
     strengths.push(
-      `Top arbitrated pillar — ${strongestPillar.label} (${strongestPillar.score.toFixed(1)}/10, measured ${strongestPillar.measured}).`
+      `${strongestPillar.label} (${strongestPillar.score.toFixed(1)}/10 · ${strongestPillar.measured}): ${strongestPillar.detail}`
     );
   }
 
   const corrections = [
-    `[Priority #1 · ${leadCoach.name}] ${topFixPillar.label} (${topFixPillar.score.toFixed(1)}/10 · ${topFixPillar.measured} vs. ${topFixPillar.benchmark}): ${topFixPillar.detail}`,
+    `${topFixPillar.score >= 8.5 ? 'Fine-tuning edge' : 'Primary focus'} — ${topFixPillar.label} (${topFixPillar.score.toFixed(1)}/10 · ${topFixPillar.measured} vs. ${topFixPillar.benchmark}): ${topFixPillar.detail}`,
   ];
   if (secondFixPillar && secondFixPillar.score < 8.4) {
     corrections.push(
-      `[Priority #2 · Mouratoglou Arbitration] ${secondFixPillar.label} (${secondFixPillar.score.toFixed(1)}/10 · ${secondFixPillar.measured} vs. ${secondFixPillar.benchmark}): ${secondFixPillar.detail}`
+      `Secondary focus — ${secondFixPillar.label} (${secondFixPillar.score.toFixed(1)}/10 · ${secondFixPillar.measured} vs. ${secondFixPillar.benchmark}): ${secondFixPillar.detail}`
     );
   }
   const thirdPillar = sortedByLowestPillar[2];
-  if (thirdPillar && thirdPillar.score < 7.2) {
+  if (thirdPillar && thirdPillar.score < 7.0) {
     corrections.push(
-      `[Secondary Focus] ${thirdPillar.label} (${thirdPillar.score.toFixed(1)}/10 · ${thirdPillar.measured}): ${thirdPillar.detail}`
+      `Additional focus — ${thirdPillar.label} (${thirdPillar.score.toFixed(1)}/10 · ${thirdPillar.measured}): ${thirdPillar.detail}`
     );
   }
 
   const drills = [
-    `${leadCoach.name} Prescription: ${leadCoach.proposedDrill}`,
+    leadCoach.proposedDrill,
     ...assessments
       .filter((a) => a.id !== leadCoach.id)
       .slice(0, 2)
-      .map((a) => `${a.name} Complement: ${a.proposedDrill}`),
+      .map((a) => a.proposedDrill),
   ];
 
   // Assemble full 3-round chronological debate transcript
@@ -382,6 +404,7 @@ export function runMultiAgentCoachingCouncil({
     ok: true,
     clipName,
     strokeType: safeStroke,
+    backhandStyle: bio.backhandStyle,
     handedness: safeHand,
     refinedFrames,
     frameRatings,

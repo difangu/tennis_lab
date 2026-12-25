@@ -242,6 +242,7 @@ export interface MultiAgentAnalysisResponse {
   ok: boolean;
   clipName: string;
   strokeType: StrokeType;
+  backhandStyle?: '1HBH' | '2HBH' | null;
   handedness: Handedness;
   refinedFrames: FrameKinematics[];
   frameRatings?: FrameFormRating[];

@@ -2957,15 +2957,15 @@ button {
   color: var(--text-muted);
 }
 
-/* Concise Coach Summary Card (Replaces Coach Debate Accordion) */
-.coach-summary-card {
+/* Detailed Performance Report Card */
+.performance-report-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 10px;
 }
 
 .coach-summary-head {
@@ -2994,9 +2994,132 @@ button {
 
 .coach-summary-text {
   margin: 0;
-  font-size: 0.82rem;
-  line-height: 1.48;
+  font-size: 0.81rem;
+  line-height: 1.5;
   color: var(--text-primary);
+}
+
+.report-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.report-kpi-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+}
+
+.report-kpi-label {
+  font-size: 0.64rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.report-kpi-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.report-highlights {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.report-highlight-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.report-group-label {
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.report-group-label.is-strength {
+  color: var(--accent-lime);
+}
+
+.report-group-label.is-focus {
+  color: var(--accent-coral);
+}
+
+.report-bullet-list {
+  margin: 0;
+  padding: 0 0 0 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.report-bullet-list li {
+  font-size: 0.76rem;
+  line-height: 1.42;
+  color: var(--text-secondary);
+}
+
+.pillar-detail-text {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.44;
+  color: var(--text-primary);
+}
+
+.pillar-status-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.pillar-status-pill {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border: 1px solid transparent;
+}
+
+.pillar-status-pill.is-optimal {
+  color: var(--accent-lime);
+  background: rgba(212, 240, 50, 0.12);
+  border-color: rgba(212, 240, 50, 0.3);
+}
+
+.pillar-status-pill.is-developing {
+  color: var(--accent-cyan);
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.3);
+}
+
+.pillar-status-pill.is-needs_work {
+  color: var(--accent-coral);
+  background: rgba(234, 106, 61, 0.14);
+  border-color: rgba(234, 106, 61, 0.32);
+}
+
+.pillar-impact-note {
+  font-size: 0.72rem;
+  line-height: 1.38;
+  color: var(--text-muted);
 }
 
 .play-btn:disabled,

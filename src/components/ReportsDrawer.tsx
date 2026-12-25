@@ -91,15 +91,15 @@ export const ReportsDrawer: React.FC<ReportsDrawerProps> = ({
       <aside
         className="drawer-panel"
         onClick={(e) => e.stopPropagation()}
-        aria-label="Saved Coaching Reports Library"
+        aria-label="Saved Performance Reports Library"
       >
         <div className="drawer-header">
           <div>
-            <h2>Coaching Session Library</h2>
+            <h2>Saved Performance Reports</h2>
             <p className="drawer-sub">
               {user
                 ? `${reports.length} saved biomechanical report${reports.length === 1 ? '' : 's'}`
-                : 'Sign in to sync player ratings and video breakdowns'}
+                : 'Sign in to sync performance ratings and video breakdowns'}
             </p>
           </div>
           <button
@@ -115,10 +115,10 @@ export const ReportsDrawer: React.FC<ReportsDrawerProps> = ({
         {!user ? (
           <div className="drawer-empty">
             <FolderOpen size={34} className="empty-icon" />
-            <h3>Keep Your Player Assessments Organized</h3>
+            <h3>Keep Your Performance Reports Organized</h3>
             <p>
               Sign in with Google to save 10-point biomechanical ratings, track progress across
-              sessions, and review coach notes anytime.
+              sessions, and review your notes anytime.
             </p>
             <button type="button" className="btn-primary-save" onClick={() => void onSignIn()}>
               <LogIn size={16} />
@@ -157,8 +157,8 @@ export const ReportsDrawer: React.FC<ReportsDrawerProps> = ({
                 <FolderOpen size={30} className="empty-icon" />
                 <h3>No Saved Reports Yet</h3>
                 <p>
-                  Analyze a video clip and click <strong>Save Coaching Report</strong> to archive a
-                  player&apos;s biomechanical rating and summary here.
+                  Analyze a video clip and click <strong>Save Report</strong> to archive a
+                  player&apos;s biomechanical rating and performance summary here.
                 </p>
               </div>
             ) : (
@@ -220,14 +220,8 @@ export const ReportsDrawer: React.FC<ReportsDrawerProps> = ({
                         <span>Head: {rep.keyMetrics.headStability}%</span>
                       </div>
 
-                      {rep.councilRatings && (
-                        <div className="report-council-inline">
-                          <span>CA {rep.councilRatings.alcaraz.toFixed(1)}</span>
-                          <span>RF {rep.councilRatings.federer.toFixed(1)}</span>
-                          <span>RN {rep.councilRatings.nadal.toFixed(1)}</span>
-                          <span>JF {rep.councilRatings.ferrero.toFixed(1)}</span>
-                          <strong>PM {rep.councilRatings.mouratoglou.toFixed(1)}</strong>
-                        </div>
+                      {rep.orchestratorSummary && (
+                        <p className="report-notes">{rep.orchestratorSummary}</p>
                       )}
 
                       {isEditing ? (
@@ -246,7 +240,7 @@ export const ReportsDrawer: React.FC<ReportsDrawerProps> = ({
                             value={editNotes}
                             onChange={(e) => setEditNotes(e.target.value)}
                             className="text-area"
-                            aria-label="Edit coach notes"
+                            aria-label="Edit session notes"
                           />
                           <div className="report-edit-actions">
                             <button

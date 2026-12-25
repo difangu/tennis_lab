@@ -4,16 +4,16 @@ import { computeFrameKinematics, LM } from './biomechanics';
 export const DEMO_CLIPS: DemoClipMeta[] = [
   {
     id: 'pro-forehand',
-    title: 'ATP Modern Topspin Forehand',
+    title: 'Modern Topspin Forehand',
     subtitle: 'Full kinetic coil, 124° knee load, low-to-high whip',
     strokeType: 'forehand',
     handedness: 'right',
     durationSec: 2.8,
-    levelTag: 'Pro Reference',
+    levelTag: 'Reference Model',
   },
   {
     id: 'amateur-forehand',
-    title: 'Club Forehand — Arm-Led Flaw',
+    title: 'Forehand — Arm-Led Flaw',
     subtitle: 'Stiff knees, jammed 96° elbow, minimal hip-shoulder coil',
     strokeType: 'forehand',
     handedness: 'right',
@@ -27,7 +27,7 @@ export const DEMO_CLIPS: DemoClipMeta[] = [
     strokeType: 'serve',
     handedness: 'right',
     durationSec: 3.0,
-    levelTag: 'Pro Serve',
+    levelTag: 'Serve Reference',
   },
 ];
 
